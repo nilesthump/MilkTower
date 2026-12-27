@@ -88,5 +88,12 @@ if(BUILD_TESTING)
 
     set(cards_dir "${CMAKE_CURRENT_SOURCE_DIR}/content/cards")
     add_test(NAME MilkHeadless.Smoke COMMAND MilkHeadless --catalog "${cards_dir}")
-    set_tests_properties(MilkHeadless.Smoke PROPERTIES TIMEOUT 15)
+    add_test(NAME MilkHeadless.JsonOnly
+        COMMAND "${CMAKE_COMMAND}"
+            "-DPROGRAM=$<TARGET_FILE:MilkHeadless>"
+            "-DCARDS=${cards_dir}"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/tests"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/content/VerifyContent.cmake"
+    )
+    set_tests_properties(MilkHeadless.Smoke MilkHeadless.JsonOnly PROPERTIES TIMEOUT 30)
 endif()

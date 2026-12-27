@@ -19,10 +19,18 @@ ctest --preset debug -V -R MilkHeadless
 | 目标 | 使用方式 |
 | --- | --- |
 | [MilkCore](../../modules/core/include/milk/core/Battle.hpp) | 只依赖 C++20 标准库。声明和状态见[领域类型](../../modules/core/include/milk/core/BattleTypes.hpp) |
-| [MilkHeadless](../../apps/headless/Main.cpp) | 在本机按脚本输入命令，直接链接 MilkCore，不需要安装 Axmol 或启动网络 |
+| [MilkContent](../../modules/content/include/milk/content/RuleCatalog.hpp) | 读取并编译 JSON，私有依赖 nlohmann/json 3.12.0，向外提供只读目录 |
+| [MilkHeadless](../../apps/headless/Main.cpp) | 通过 MilkContent 提供卡牌给 MilkCore，支持本机交互和脚本运行，不依赖 Axmol 和网络 |
+| MilkContentTests | 目录加载、严格校验、原子替换、旧对局隔离 |
 | MilkCoreTests | 使用 GoogleTest 1.15.2。可指定本地源码、使用匹配版本的 GTest CMake 包，或由 FetchContent 按[固定提交](../../CMakeLists.txt)拉取源码 |
 
-首次运行测试若无法访问 GitHub，配置命令附加 `-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=本地绝对路径`，指向对应版本的 GoogleTest 源码根目录。只运行两场示例可完全离线构建。
+从仓库根目录运行 `build/debug/MilkHeadless --play`。Visual Studio 对应路径为 `build/debug/Debug/MilkHeadless.exe`。默认读取工作目录下的 `content/cards`，找不到时再查可执行文件旁的同名路径。可用 `MilkHeadless --catalog DIR --list` 指定目录，`--list` 可换为 `--try 101`、`--play` 或 `--demo`。两场固定示例依赖基础牌 1、2、3，其他模式不依赖这些 ID。
+
+`ctest --preset debug -V -R JsonOnly` 可复核[加牌实验](../gameplay/README.md)。用 `cmake --install build/debug --config Debug --prefix build/console` 复制程序、许可和当前卡牌到独立目录。修改安装目录里的 JSON 立即适用于下次启动。
+
+首次配置会查找已安装的匹配版 nlohmann/json，缺少时下载并校验固定源码包。离线配置需预装相同版本或加 `-DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON=本地绝对路径` 指向解压后的源码根目录。运行时无需下载依赖。
+
+测试若无法访问 GitHub，配置命令另附 `-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=本地绝对路径`，指向对应版本的 GoogleTest 源码根目录。以下命令关闭测试，不引入 GoogleTest。
 
 ```sh
 cmake -S . -B build/offline -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
@@ -37,11 +45,11 @@ cmake --build build/offline --config Release --target MilkHeadless
 | --- | --- |
 | 根目录 README、AGENTS、CONTRIBUTING、CHANGELOG | 状态、协作和版本变更 |
 | 根目录格式配置 | LF、缩进、C++20 排版与标识符检查起点 |
-| .github | 问题反馈、改进建议、外部 PR 模板 |
+| .github | 问题反馈、外部 PR 模板、Windows 与 Linux 回归、Android arm64 交叉编译和临时 Windows 试玩包 |
 | docs/architecture、docs/contracts、docs/models | 行为设计、接口与模型源文件 |
 | docs/adr、docs/development、docs/gameplay、docs/releases | 决策、工程规范、规则案例与发布 |
 
-下面列出目标布局。已建立 modules/core、apps/headless 和 tests/core，其余目录随实现引入。
+下面列出目标布局。已建立 modules/core、modules/content、apps/headless、tests/core、tests/content 和 content/cards，其余目录随实现引入。
 
 | 计划路径 | 规划职责 |
 | --- | --- |

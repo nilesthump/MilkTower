@@ -1,8 +1,52 @@
 # 内容声明与执行契约
 
-本文描述领域语义。表中的名字用于讨论数据职责，实际 JSON 字段拼写、取值范围及二进制布局尚未冻结。
+当前已实现战斗卡牌 JSON v1，样例见[基础牌](../../content/cards/base.json)和[三张混合牌](../../content/cards/mixed.json)。地图、事件、通用能力及资源包兼容性仍为目标设计。
 
 [决策 001～013](../adr/gameplay.md) · [战斗](../architecture/battle.md) · [地图](../architecture/adventure.md) · [内容兼容性](../architecture/recovery.md)
+
+## 如何只改 JSON 加牌
+
+在 `content/cards/` 下新建一个小写 `.json` 文件，例如 `extra.json`。保存为 UTF-8。下面这张牌先获得一层护盾，再攻击三次，最后按这三次攻击实际造成的生命损失回复。
+
+```json
+{
+  "schemaVersion": 1,
+  "cards": [
+    {
+      "id": 201,
+      "name": "护心刺",
+      "cost": 1,
+      "steps": [
+        { "type": "shield", "count": 1 },
+        { "type": "attack", "id": "stab", "amount": 2, "hits": 3 },
+        { "type": "drain", "from": "stab" }
+      ]
+    }
+  ]
+}
+```
+
+运行 `MilkHeadless --list` 检查目录，`MilkHeadless --try 201` 查看即时段和延迟段。再用 `MilkHeadless --play` 开新战斗。当前试玩把目录中的每种牌各放一张进手牌，按数值 ID 升序显示。手牌序号随出牌变化，定义 ID 不变。命令和路径见[构建说明](../development/build.md)。
+
+### 卡牌文件 v1
+
+每份文件必须有整数 `schemaVersion`，值为 1，以及非空数组 `cards`。每张牌必须有全目录唯一的正 32 位无符号整数 `id`、`name`、非负整数 `cost` 和非空 `steps`。可选 `priority` 默认为 0，大值先执行。每步必填 `type`，可选的步骤 `id` 为牌内唯一字符串。下表列出其余合法字段。
+
+| type | 必填 | 可选及结算方式 |
+| --- | --- | --- |
+| `draw` | `count` | 从本人牌库头部抽取，剩余不足时取实际张数 |
+| `shield` | `count` | 给本人增加按次护盾 |
+| `heal` | `amount` | 给本人回复，受生命上限限制 |
+| `gainEnergy` | `amount` | `team` 默认 false，true 时给全体存活角色各回费 |
+| `attack` | `amount` | `hits` 默认 1，范围 1 到 64。目标 `target` 默认 `selected`，群攻用 `allEnemies` |
+| `drain` | `from` | 按引用攻击的实际扣血总量回复本人 |
+| `killReward` | `from`、`amount` | 引用攻击至少直接击杀一个目标时回费一次 |
+
+`from` 只可指向本牌前面的具名攻击。解释器在加载时把名字变成步骤下标，运行时读取对应结果。所有单体攻击共用本次选择的目标。按顺序执行到首个攻击前暂停，余下部分统一排队。新增效果原语或改变调度语义需要先扩展 C++ 内核。
+
+除定义 ID 外，整数使用有符号 32 位范围。`count` 和 `amount` 为正整数，攻击的 `amount` 也允许为零。文本非空，最多 128 个 UTF-8 字节，不含控制字符。未知字段、重复键、跨牌或未来结果引用会使整次加载失败。
+
+[目录加载器](../../modules/content/include/milk/content/RuleCatalog.hpp) 只扫描指定目录第一层的普通 `.json` 文件，最多 128 个文件、1024 张牌，单文件上限 1 MiB、合计 8 MiB。每张牌最多 64 步、合计 256 段攻击。格式和内容有误时返回文件、字段位置与原因，保留上一版可用目录。当前命令行每次启动显式加载，战斗中不监听文件。调用方重新加载成功后，新局可使用新目录，旧局继续使用已有定义。
 
 ## 从编译期流程到运行时数据
 

@@ -106,7 +106,7 @@
 
 ## 首版无头实现
 
-[战斗驱动](../../modules/core/src/battle/Battle.cpp)按编译期转换表推进。调用方通过 [Battle](../../modules/core/include/milk/core/Battle.hpp) 创建独立实例、串行提交命令、读取状态和已提交事件。[卡牌执行器](../../modules/core/src/battle/Actions.cpp)在首个攻击步骤暂停，[批次调度器](../../modules/core/src/battle/Resolution.cpp)依次执行命中和反应。内核接收类型化声明，尚未接入 JSON 加载器。
+[战斗驱动](../../modules/core/src/battle/Battle.cpp)按编译期转换表推进。调用方通过 [Battle](../../modules/core/include/milk/core/Battle.hpp) 创建独立实例、串行提交命令、读取状态和已提交事件。[卡牌执行器](../../modules/core/src/battle/Actions.cpp)在首个攻击步骤暂停，[批次调度器](../../modules/core/src/battle/Resolution.cpp)依次执行命中和反应。[MilkContent](../contracts/content.md) 负责把 JSON 转换为内核接收的类型化声明，战斗阶段仍在编译期定义。
 
 - 登记成功后若延迟段失败，返回的 `accepted` 为真，`error` 标出故障。仅保留已提交的即时事件、预留、抽牌和游标。失败动作、步骤和反应来源链按可用信息返回，未完成的整轮伤害均丢弃。驱动器用 `RetryResolution` 重试延迟段，敌方阶段失败后用 `AdvanceEnemy` 重试。二者可为本次执行另设测试预算，不能由远程玩家修改。
 - 结束缓冲接受携带窗口编号的 `Expire`。示例没有墙钟计时器。敌方每个存活单位依战位攻击首个存活角色，新回合恢复配置费用并从牌库头部补一张。当前无洗牌、外部存档或联机会话。

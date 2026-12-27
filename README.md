@@ -1,8 +1,14 @@
 # MilkTower
 
-面向 **Windows 和 Android** 的像素风卡牌爬塔游戏。支持离线单机、本地一人控制多个角色，以及局域网合作。两端都可以担任房主。
+面向 **Windows 和 Android** 的卡牌爬塔游戏。目标支持离线单机、一人多角和局域网合作。
 
-**首个无头战斗已可运行。** [构建与测试](docs/development/build.md) · [两场示例](apps/headless/Main.cpp) · [战斗入口](modules/core/include/milk/core/Battle.hpp) · [实测范围](docs/evidence.md)
+**可以用命令行玩一场单人战斗。** [Windows 试玩构建](https://github.com/nilesthump/MilkTower/actions/workflows/headless.yml) · [只改 JSON 加牌](docs/contracts/content.md) · [三张混合牌](content/cards/mixed.json)
+
+在最新成功的主分支任务中下载 `MilkTower-Windows-Console`，解压后双击 `Play.cmd`。输入手牌序号出牌，例如 `4 1` 表示用当前第四张牌攻击第一个敌人。输入 `end` 后可用 `undo` 撤销，也可用 `confirm` 结束回合。输入 `quit` 退出。手牌每次出牌后重新编号。
+
+在解压目录的 `content/cards/` 放入新 JSON，重新开局就能看到新增的卡牌。现有七种效果可以自由组合。试玩版未接入图形、美术和联机。
+
+[构建与测试](docs/development/build.md) · [两场示例](apps/headless/Main.cpp) · [战斗入口](modules/core/include/milk/core/Battle.hpp) · [实测范围](docs/evidence.md)
 
 单角色示例经过敌方行动，在下一回合取胜。双角色示例先登记后手攻击，结算回费后保留 3 费和 1 费，同回合再次出牌。两个示例均由本地脚本驱动。Axmol 画面、局域网传输、磁盘存档和爬塔流程仍在设计阶段。
 
