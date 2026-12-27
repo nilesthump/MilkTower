@@ -195,7 +195,7 @@ Step compileStep(const Object& step, const References& refs, const std::vector<S
 
 NamedCard compileCard(Object card)
 {
-    card.check({"id", "name", "cost", "priority", "steps"});
+    card.check({"id", "name", "cost", "priority", "exhaust", "steps"});
     const auto id =
         static_cast<std::uint32_t>(card.number("id", 1, std::numeric_limits<std::uint32_t>::max()));
     card.path += "(id=" + std::to_string(id) + ")";
@@ -204,6 +204,11 @@ NamedCard compileCard(Object card)
     {
         definition.priority = card.integer("priority", std::numeric_limits<int>::min());
     }
+    if (card.value.contains("exhaust") && !card.field("exhaust").is_boolean())
+    {
+        card.fail("exhaust", "需要布尔值");
+    }
+    definition.exhaust = card.value.value("exhaust", false);
     const auto& steps = card.array("steps", kMaxSteps);
     References refs;
     int waves = 0;

@@ -2,6 +2,7 @@
 
 #include "battle/Resolution.hpp"
 #include "milk/core/BattleTypes.hpp"
+#include "milk/core/Random.hpp"
 #include "rules/Validation.hpp"
 
 #include <algorithm>
@@ -16,10 +17,24 @@ namespace milk::battle
 {
 void drawCards(Character& actor, int count)
 {
-    const auto taken = std::min(actor.drawPile.size(), static_cast<std::size_t>(count));
-    const auto end = actor.drawPile.begin() + static_cast<std::ptrdiff_t>(taken);
-    actor.hand.insert(actor.hand.end(), actor.drawPile.begin(), end);
-    actor.drawPile.erase(actor.drawPile.begin(), end);
+    auto remaining = static_cast<std::size_t>(count);
+    while (remaining > 0)
+    {
+        if (actor.drawPile.empty())
+        {
+            if (!actor.handSize || actor.discard.empty())
+            {
+                break;
+            }
+            actor.drawPile.swap(actor.discard);
+            random::shuffle(actor.drawPile, actor.shuffleState);
+        }
+        const auto taken = std::min(actor.drawPile.size(), remaining);
+        const auto end = actor.drawPile.begin() + static_cast<std::ptrdiff_t>(taken);
+        actor.hand.insert(actor.hand.end(), actor.drawPile.begin(), end);
+        actor.drawPile.erase(actor.drawPile.begin(), end);
+        remaining -= taken;
+    }
 }
 
 namespace
@@ -157,7 +172,10 @@ Error executeSteps(Resolution& context,
     return Error::None;
 }
 
-Error finishAction(Resolution& context, Character& actor, const PendingAction& action)
+Error finishAction(Resolution& context,
+                   Character& actor,
+                   const PendingAction& action,
+                   const CardDefinition& card)
 {
     const bool lostTarget = std::ranges::any_of(action.results,
                                                 [](const StepResult& step)
@@ -172,6 +190,10 @@ Error finishAction(Resolution& context, Character& actor, const PendingAction& a
         }
         actor.hand.push_back(action.card);
         context.events.emplace_back(Refunded{action.id, action.card.id});
+    }
+    else if (card.exhaust)
+    {
+        actor.exhausted.push_back(action.card);
     }
     else
     {
@@ -215,7 +237,7 @@ Error playCard(Resolution& context, Catalog cards, const Play& play)
     context.failedAction.reset();
     if (action.results.size() == card.steps.size())
     {
-        return finishAction(context, *actor, action);
+        return finishAction(context, *actor, action, card);
     }
     state.pending.push_back(std::move(action));
     return Error::None;
@@ -244,7 +266,7 @@ Error resolveQueue(Resolution& context, Catalog cards)
         {
             return error;
         }
-        if (const auto error = finishAction(context, actor, action); error != Error::None)
+        if (const auto error = finishAction(context, actor, action, card); error != Error::None)
         {
             return error;
         }

@@ -3,6 +3,7 @@
 #include "battle/Actions.hpp"
 #include "battle/Resolution.hpp"
 #include "milk/core/BattleTypes.hpp"
+#include "milk/core/Random.hpp"
 #include "rules/Validation.hpp"
 
 #include <algorithm>
@@ -73,6 +74,20 @@ Error transition(BattleState& state, Signal signal)
             if (state.window == std::numeric_limits<std::uint64_t>::max())
             {
                 return Error::Overflow;
+            }
+            // 等缓冲真正结束再弃手牌，撤销结束不会触碰牌序。
+            if (entry.to == Phase::EnemyTurn)
+            {
+                for (auto& actor : state.characters)
+                {
+                    if (actor.handSize > 0)
+                    {
+                        actor.discard.insert(actor.discard.end(),
+                                             actor.hand.begin(),
+                                             actor.hand.end());
+                        actor.hand.clear();
+                    }
+                }
             }
             state.phase = entry.to;
             ++state.window;
@@ -158,7 +173,7 @@ Error advanceEnemy(Resolution& context, Catalog cards)
         if (actor.body.health > 0)
         {
             actor.energy = actor.energyPerTurn;
-            drawCards(actor, 1);
+            drawCards(actor, actor.handSize > 0 ? actor.handSize : 1);
         }
     }
     if (auto error = transition(state, Signal::Open); error != Error::None)
@@ -276,6 +291,14 @@ std::variant<Battle, Error> Battle::create(BattleSetup setup)
     if (const auto error = validateSetup(setup); error != Error::None)
     {
         return error;
+    }
+    for (auto& actor : setup.characters)
+    {
+        if (actor.handSize > 0)
+        {
+            random::shuffle(actor.drawPile, actor.shuffleState);
+            drawCards(actor, actor.handSize);
+        }
     }
     Battle battle(std::move(setup));
     if (!anyoneCanAct(battle.mState, battle.mCards))

@@ -1,0 +1,68 @@
+apply plugin: 'com.android.application'
+
+def repository = rootProject.projectDir.parentFile.parentFile
+def axRoot = gradle.ext.axEngineRoot.replace('\\', '/')
+def androidProject = projectDir.absolutePath.replace('\\', '/')
+
+android {
+    namespace = 'io.github.nilesthump.milktower'
+    compileSdk = 36
+    ndkVersion = '27.3.13750724'
+
+    defaultConfig {
+        applicationId = 'io.github.nilesthump.milktower'
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = '0.1-dev'
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+        externalNativeBuild {
+            cmake {
+                targets 'MilkTower'
+                arguments "-DAX_ROOT=${axRoot}", "-D_AX_ANDROID_PROJECT_DIR=${androidProject}",
+                    '-DBUILD_TESTING=OFF', '-DANDROID_STL=c++_shared',
+                    '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DANDROID_USE_LEGACY_TOOLCHAIN_FILE=false'
+                cppFlags '-frtti', '-fexceptions', '-fsigned-char'
+            }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path = new File(repository, 'apps/game/CMakeLists.txt')
+            version = '3.31.5'
+        }
+    }
+    androidResources {
+        noCompress += ['ttf', 'otf']
+    }
+}
+
+// 着色器由 Axmol 原生目标生成。按变体隔离同步目录，清理已删除的声明。
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def suffix = variant.name.capitalize()
+        def output = layout.buildDirectory.dir("generated/gameAssets/${variant.name}")
+        def syncAssets = tasks.register("sync${suffix}GameAssets", Sync) {
+            dependsOn "externalNativeBuild${suffix}"
+            from(new File(repository, 'content')) {
+                include '**/*.json'
+                into 'content'
+            }
+            from(new File(repository, 'assets'))
+            from(layout.buildDirectory.dir('runtime/axslc')) {
+                into 'axslc'
+            }
+            into output
+        }
+        variant.sources.assets.addStaticSourceDirectory(output.get().asFile.absolutePath)
+        tasks.matching { it.name == "merge${suffix}Assets" }.configureEach {
+            dependsOn syncAssets
+        }
+    }
+}
+
+dependencies {
+    implementation project(':libaxmol')
+}

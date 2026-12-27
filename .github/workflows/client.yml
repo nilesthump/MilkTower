@@ -1,0 +1,81 @@
+name: Client
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Axmol ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          repository: axmolengine/axmol
+          ref: ffa7db8ef47ec1c256967849185c7441b903c0fa # v2.11.9
+          path: build/axmol
+          persist-credentials: false
+      - name: Compile Windows client
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          curl.exe -fsSL --retry 3 https://github.com/axmolengine/axslcc/releases/download/v1.14.0/axslcc-1.14.0-win64.zip -o build/tools.zip
+          if ((Get-FileHash build/tools.zip).Hash -ne '5ea1ae25517a14a81b578836563837fddcb3feca005581761446f3e75986e828') { throw 'axslcc hash mismatch' }
+          Expand-Archive build/tools.zip build/axmol/tools/external/axslcc
+          cmake -S apps/game -B build/client -G "Visual Studio 17 2022" -A x64 "-DAX_ROOT=$PWD/build/axmol"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build/client --config Release --target MilkTower --parallel 4
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bin = 'build/client/bin/MilkTower/Release'
+          New-Item -ItemType Directory -Path build/desktop | Out-Null
+          Copy-Item "$bin/MilkTower.exe", "$bin/*.dll", "$bin/assets", "$bin/content", 'build/client/runtime/axslc' build/desktop -Recurse
+          foreach ($entry in 'MilkTower.exe','content/tower.json','assets/fonts/Tower.otf','axslc/color_fs') {
+            if (!(Test-Path "build/desktop/$entry")) { throw "Missing $entry" }
+          }
+      - name: Compile and capture Axmol frames on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ninja-build libx11-dev libxmu-dev libglu1-mesa-dev libxi-dev libfontconfig1-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxxf86vm-dev libxrandr-dev libxinerama-dev libxcursor-dev xvfb xauth libgl1-mesa-dri
+          curl -fsSL --retry 3 https://github.com/axmolengine/axslcc/releases/download/v1.14.0/axslcc-1.14.0-linux.tar.gz -o build/tools.tar.gz
+          echo 'c8a9113f942f3025aaa5dfd46440b3256915a5b5a02fade6b2884bb4be69d7a2  build/tools.tar.gz' | sha256sum -c -
+          mkdir -p build/axmol/tools/external/axslcc
+          tar xzf build/tools.tar.gz -C build/axmol/tools/external/axslcc
+          cmake -S apps/game -B build/client -G Ninja -DAX_ROOT="$PWD/build/axmol" -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/client --target MilkTower --parallel 4
+          export MILK_SCREENSHOTS="$PWD/build/screens"
+          mkdir -p "$MILK_SCREENSHOTS"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          timeout 60s xvfb-run -a -s "-screen 0 1600x900x24" build/client/bin/MilkTower/MilkTower
+          test -s build/screens/Map.png
+          test -s build/screens/Battle.png
+          ! cmp -s build/screens/Map.png build/screens/Battle.png
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: runner.os == 'Windows' && github.event_name != 'pull_request'
+        with:
+          name: MilkTower-Windows-x64
+          path: build/desktop/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: runner.os == 'Linux'
+        with:
+          name: MilkTower-Frames
+          path: build/screens/
+          if-no-files-found: error
+          retention-days: 14

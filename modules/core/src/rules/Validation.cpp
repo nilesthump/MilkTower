@@ -108,7 +108,10 @@ Error validateSetup(const BattleSetup& setup)
     for (const auto& actor : setup.characters)
     {
         if (!characters.insert(actor.id).second || !validBody(actor.body) || actor.energy < 0 ||
-            actor.energyPerTurn < 0 || actor.hasEnded || actor.hasSkipped)
+            actor.energyPerTurn < 0 || actor.hasEnded || actor.hasSkipped || actor.handSize < 0 ||
+            !actor.exhausted.empty() ||
+            (actor.handSize > 0 &&
+             (actor.drawPile.empty() || !actor.hand.empty() || !actor.discard.empty())))
         {
             return Error::InvalidSetup;
         }

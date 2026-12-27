@@ -97,3 +97,42 @@ if(BUILD_TESTING)
     )
     set_tests_properties(MilkHeadless.Smoke MilkHeadless.JsonOnly PROPERTIES TIMEOUT 30)
 endif()
+
+add_library(MilkApplication STATIC modules/application/src/Run.cpp)
+target_link_libraries(MilkApplication PUBLIC MilkCore)
+target_sources(MilkApplication PUBLIC
+    FILE_SET HEADERS BASE_DIRS modules/application/include
+    FILES modules/application/include/milk/application/Run.hpp
+)
+set_target_properties(MilkApplication PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON)
+milk_enable_warnings(MilkApplication)
+
+add_library(MilkTowerSetup STATIC apps/game/TowerFile.cpp)
+target_include_directories(MilkTowerSetup PUBLIC apps/game)
+target_link_libraries(MilkTowerSetup PUBLIC MilkApplication MilkContent PRIVATE nlohmann_json::nlohmann_json)
+milk_enable_warnings(MilkTowerSetup)
+
+if(BUILD_TESTING)
+    add_executable(MilkApplicationTests tests/application/RunTest.cpp)
+    target_link_libraries(MilkApplicationTests PRIVATE MilkTowerSetup GTest::gtest_main)
+    target_compile_definitions(MilkApplicationTests PRIVATE MILK_CONTENT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/content")
+    milk_enable_warnings(MilkApplicationTests)
+    gtest_discover_tests(MilkApplicationTests PROPERTIES TIMEOUT 15)
+endif()
+
+add_library(MilkViewModel STATIC modules/viewmodel/src/Game.cpp modules/viewmodel/src/Screen.cpp)
+target_link_libraries(MilkViewModel PUBLIC MilkApplication)
+target_sources(MilkViewModel PUBLIC
+    FILE_SET HEADERS BASE_DIRS modules/viewmodel/include
+    FILES modules/viewmodel/include/milk/viewmodel/Game.hpp
+)
+set_target_properties(MilkViewModel PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON)
+milk_enable_warnings(MilkViewModel)
+
+if(BUILD_TESTING)
+    add_executable(MilkViewModelTests tests/viewmodel/GameTest.cpp)
+    target_link_libraries(MilkViewModelTests PRIVATE MilkViewModel MilkTowerSetup GTest::gtest_main)
+    target_compile_definitions(MilkViewModelTests PRIVATE MILK_CONTENT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/content")
+    milk_enable_warnings(MilkViewModelTests)
+    gtest_discover_tests(MilkViewModelTests PROPERTIES TIMEOUT 15)
+endif()

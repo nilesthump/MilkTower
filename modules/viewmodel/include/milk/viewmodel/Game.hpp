@@ -1,0 +1,110 @@
+#pragma once
+
+#include "milk/application/Run.hpp"
+#include "milk/core/BattleTypes.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace milk::viewmodel
+{
+using Names = std::map<battle::DefinitionId, std::string>;
+
+struct Rect
+{
+    int x, y, w, h;
+    bool contains(int px, int py) const;
+};
+
+enum class Kind
+{
+    Box,
+    Text,
+    Sprite
+};
+
+/// 逻辑坐标以左上角为原点。贴图、文字与命中区使用同一套布局。
+struct Item
+{
+    Kind kind;
+    Rect rect;
+    std::uint32_t rgb;
+    int size = 0;
+    std::string value{};
+    int opacity = 255;
+};
+
+enum class Action
+{
+    Route,
+    Select,
+    Target,
+    Use,
+    Cancel,
+    End,
+    Undo,
+    Confirm,
+    Take,
+    Skip,
+    Deck,
+    Draw,
+    Discard,
+    Exhaust,
+    Previous,
+    Next,
+    Restart,
+    NewRun,
+    Inspect,
+    Close
+};
+
+struct Button
+{
+    Rect rect;
+    Action action;
+    std::uint32_t id = 0;
+};
+
+struct Screen
+{
+    std::vector<Item> items;
+    std::vector<Button> buttons;
+};
+
+/// 单机界面持有逻辑会话。仅在主线程调用，重绘不提交命令或变更随机数。
+class Game
+{
+public:
+    Game(application::RunSetup setup, Names names);
+    [[nodiscard]] Screen screen() const;
+    [[nodiscard]] const application::Run& run() const;
+    void tap(int x, int y);
+    void back();
+
+private:
+    void handle(Button button);
+    void submit(const battle::Command& command);
+    void play(std::optional<battle::EnemyId> target);
+    const battle::CardDefinition& card(battle::DefinitionId id) const;
+    const battle::BattleCard* selected() const;
+    std::vector<battle::BattleCard> pile() const;
+    void drawMap(Screen& screen) const;
+    void drawBattle(Screen& screen) const;
+    void drawReward(Screen& screen) const;
+    void drawOverlay(Screen& screen) const;
+    void drawCard(Screen& screen, battle::DefinitionId id, int x, int y, bool active = false) const;
+
+    application::RunSetup mSetup;
+    Names mNames;
+    application::Run mRun;
+    std::optional<battle::CardId> mSelected;
+    std::optional<Action> mOverlay;
+    std::size_t mPage = 0;
+    std::size_t mHandPage = 0;
+    std::string mMessage;
+};
+} // namespace milk::viewmodel

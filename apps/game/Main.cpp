@@ -1,0 +1,120 @@
+#include "TowerFile.hpp"
+
+#include "milk/application/Run.hpp"
+#include "milk/content/RuleCatalog.hpp"
+#include "milk/presentation/Scene.hpp"
+#include "milk/viewmodel/Game.hpp"
+
+#include "axmol.h"
+
+#include <chrono>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <variant>
+
+#if defined(__ANDROID__)
+#include <jni.h>
+#endif
+
+namespace milk::game
+{
+namespace
+{
+std::shared_ptr<viewmodel::Game> start(ax::FileUtils& files)
+{
+#if defined(__ANDROID__)
+    const auto path = std::filesystem::path(files.getWritablePath()) / "content";
+#else
+    const auto& root = ax::FileUtils::getAppRoot();
+    files.addSearchPath(root + "assets/", true);
+    const auto path = std::filesystem::path(std::u8string(root.begin(), root.end())) / "content";
+#endif
+    content::CatalogLoader loader;
+    if (const auto error = loader.reload(path / "cards"))
+    {
+        throw std::runtime_error(error->file.filename().string() + "  " + error->field + "  " +
+                                 error->message);
+    }
+    auto catalog = loader.current();
+    auto result = loadTower(path / "tower.json", *catalog);
+    if (auto* message = std::get_if<std::string>(&result))
+    {
+        throw std::runtime_error(*message);
+    }
+    auto setup = std::get<application::RunSetup>(std::move(result));
+    setup.seed =
+        static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+    viewmodel::Names names;
+    for (const auto& card : catalog->cards())
+    {
+        names.emplace(card.id, catalog->name(card.id));
+    }
+    return std::make_shared<viewmodel::Game>(std::move(setup), std::move(names));
+}
+} // namespace
+
+class Client final : public ax::Application
+{
+public:
+    bool applicationDidFinishLaunching() override
+    {
+        auto* director = ax::Director::getInstance();
+        auto* view = director->getRenderView();
+        if (!view)
+        {
+#if defined(__ANDROID__)
+            view = ax::RenderViewImpl::create("MilkTower");
+#else
+            view = ax::RenderViewImpl::createWithRect("MilkTower", ax::Rect(0, 0, 1280, 720));
+#endif
+            director->setRenderView(view);
+        }
+        director->setStatsDisplay(false);
+        view->setDesignResolutionSize(1280, 720, ResolutionPolicy::SHOW_ALL);
+        std::shared_ptr<viewmodel::Game> game;
+        std::string error;
+        try
+        {
+            game = start(*ax::FileUtils::getInstance());
+        }
+        catch (const std::exception& problem)
+        {
+            error = problem.what();
+        }
+        director->runWithScene(presentation::makeScene(std::move(game), std::move(error)));
+        return true;
+    }
+
+    void applicationDidEnterBackground() override
+    {
+        ax::Director::getInstance()->stopAnimation();
+    }
+
+    void applicationWillEnterForeground() override
+    {
+        ax::Director::getInstance()->startAnimation();
+    }
+};
+} // namespace milk::game
+
+#if defined(__ANDROID__)
+void axmol_android_app_init(JNIEnv*)
+{
+    static auto client = std::make_unique<milk::game::Client>();
+}
+#else
+#if defined(_WIN32)
+int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
+#else
+int main()
+#endif
+{
+    milk::game::Client client;
+    return ax::Application::getInstance()->run();
+}
+#endif

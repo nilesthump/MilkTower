@@ -85,6 +85,7 @@ struct CardDefinition
     int cost;
     std::vector<Step> steps;
     int priority = 0;
+    bool exhaust = false;
 };
 struct BattleCard
 {
@@ -104,6 +105,10 @@ struct Character
     std::vector<BattleCard> discard{};
     bool hasEnded = false;
     bool hasSkipped = false;
+    // 正值启用整副牌循环。零用于固定手牌的规则场景，保留原有逐回合补一张的语义。
+    int handSize = 0;
+    std::uint64_t shuffleState = 0;
+    std::vector<BattleCard> exhausted{};
     bool operator==(const Character&) const = default;
 };
 struct Enemy
