@@ -35,7 +35,7 @@ cmake --build build/client --config Release --target MilkTower --parallel 4
 | 入口 | 职责 |
 | --- | --- |
 | [MilkApplication](../../modules/application/include/milk/application/Run.hpp) | 单人选路、战斗、休息、战后选牌与终局 |
-| [MilkViewModel](../../modules/viewmodel/include/milk/viewmodel/Game.hpp) | 鼠标与触摸共用的命中区、手牌选择、翻页和画面内容 |
+| [MilkViewModel](../../modules/viewmodel/include/milk/viewmodel/Game.hpp) | 鼠标与触摸共用的命中区、手牌转盘、牌堆翻页和画面内容 |
 | [MilkPresentation](../../modules/presentation/src/Scene.cpp) | Axmol 节点、图集取样、坐标转换、输入监听 |
 | [MilkTower](../../apps/game/Main.cpp) | 桌面入口和 Android JNI，装配目录及地图。MilkTowerSetup 单独编译地图装配，供测试与客户端共用 |
 | [资源来源](../../assets/README.md) | 贴图、字体、许可与扩展约定 |

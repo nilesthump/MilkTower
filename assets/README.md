@@ -1,6 +1,8 @@
 # 图形客户端资源
 
-[Valley.png](art/Valley.png) 和 [Atlas.png](art/Atlas.png) 是为本项目生成的像素风场景与透明精灵图集。前者用于地图、战斗与结算，后者用于蘑菇、蝙蝠、首领及八个图标。图集左上角的旧主角已停用。[场景代码](../modules/presentation/src/Scene.cpp)按原始像素矩形取样，替换图集时同步核对取样范围。
+[Valley.png](art/Valley.png) 是为本项目生成的像素山谷，用于地图与结算。战斗使用以这张山谷为参考生成的 [Terrace.png](art/Terrace.png)，透视地砖和环形嵌线标出地面，缺图时回退到山谷。
+
+[Atlas.png](art/Atlas.png) 是为本项目生成的透明精灵图集，包含蘑菇、蝙蝠、首领及八个图标。图集左上角的旧主角已停用。[场景代码](../modules/presentation/src/Scene.cpp)按原始像素矩形取样，替换图集时同步核对取样范围。
 
 五张独立的透明 PNG 采用本项目确认的 AI 像素画。造型参考[奶氏家族图鉴](https://milkyfrog.com/company)，项目内没有打包网页原图。奶蛙采用[第二版全身图](art/heroes/frog.png)，其余为[奶蛋](art/heroes/egg.png)、[奶鼠](art/heroes/mouse.png)、[奶鸡](art/heroes/chicken.png)和[奶狗](art/heroes/dog.png)。本次用于非商业试玩，不提供第三方形象的授权声明。
 

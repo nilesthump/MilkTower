@@ -5,8 +5,10 @@
 #include "milk/core/BattleTypes.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -90,6 +92,20 @@ bool Rect::contains(int px, int py) const
     return px >= x && px < x + w && py >= y && py < y + h;
 }
 
+bool Button::contains(int x, int y) const
+{
+    if (angle == 0)
+    {
+        return rect.contains(x, y);
+    }
+    const float radians = angle * std::numbers::pi_v<float> / 180;
+    const float dx = x - rect.x - rect.w * 0.5f;
+    const float dy = y - rect.y - rect.h * 0.5f;
+    // 屏幕坐标 y 向下。逆旋转到牌面局部坐标，排除包围框的空角。
+    return std::abs(dx * std::cos(radians) + dy * std::sin(radians)) <= rect.w * 0.5f &&
+           std::abs(dy * std::cos(radians) - dx * std::sin(radians)) <= rect.h * 0.5f;
+}
+
 Game::Game(application::RunSetup setup, Names names)
     : mSetup(std::move(setup)),
       mNames(std::move(names)),
@@ -130,7 +146,7 @@ void Game::tap(int x, int y)
     const auto frame = screen();
     for (auto it = frame.buttons.rbegin(); it != frame.buttons.rend(); ++it)
     {
-        if (it->rect.contains(x, y))
+        if (it->contains(x, y))
         {
             handle(*it);
             return;
@@ -140,6 +156,25 @@ void Game::tap(int x, int y)
     {
         mSelected.reset();
     }
+}
+
+bool Game::rotateHand(int steps)
+{
+    const auto* state = mRun.battleState();
+    if (mOverlay || !state || state->phase != Phase::Choosing ||
+        mRun.state().phase != RunPhase::Battle)
+    {
+        return false;
+    }
+    const auto count = static_cast<std::int64_t>(state->characters.front().hand.size());
+    if (count < 2 || steps % count == 0)
+    {
+        return false;
+    }
+    const auto offset = static_cast<std::int64_t>(mHandStart) + steps % count + count;
+    mHandStart = static_cast<std::size_t>(offset % count);
+    mSelected.reset();
+    return true;
 }
 
 void Game::back()
@@ -170,7 +205,7 @@ void Game::submit(const Command& command)
         return;
     }
     mSelected.reset();
-    mHandPage = 0;
+    mHandStart = 0;
     if (mRun.state().phase == RunPhase::Battle && mRun.battleState()->phase == Phase::EnemyTurn)
     {
         mMessage += "   敌方行动" + report(mRun.submit(AdvanceEnemy{}));
@@ -207,14 +242,28 @@ void Game::handle(Button button)
                     mRun.state().phase == RunPhase::Map
                         ? "休息后回复 " + std::to_string(mRun.state().health - before) + " 点生命"
                         : "";
-                mHandPage = 0;
+                mHandStart = 0;
             }
             break;
         }
         case Action::Select:
-            mSelected =
-                mSelected == CardId{button.id} ? std::nullopt : std::optional{CardId{button.id}};
+        {
+            if (mSelected == CardId{button.id})
+            {
+                mSelected.reset();
+                break;
+            }
+            const auto& hand = state->characters.front().hand;
+            const auto pos = std::ranges::find(hand, CardId{button.id}, &BattleCard::id);
+            if (pos != hand.end())
+            {
+                const auto index = static_cast<std::size_t>(pos - hand.begin());
+                const auto center = std::min(kVisibleCards, hand.size()) / 2;
+                mHandStart = (index + hand.size() - center) % hand.size();
+                mSelected = pos->id;
+            }
             break;
+        }
         case Action::Target:
             play(EnemyId{button.id});
             break;
@@ -260,18 +309,17 @@ void Game::handle(Button button)
         case Action::Previous:
         case Action::Next:
         {
-            auto& page = mOverlay ? mPage : mHandPage;
-            if (button.action == Action::Next)
-            {
-                ++page;
-            }
-            else if (page > 0)
-            {
-                --page;
-            }
             if (!mOverlay)
             {
-                mSelected.reset();
+                rotateHand(button.action == Action::Next ? 1 : -1);
+            }
+            else if (button.action == Action::Next)
+            {
+                ++mPage;
+            }
+            else if (mPage > 0)
+            {
+                --mPage;
             }
             break;
         }
@@ -281,7 +329,7 @@ void Game::handle(Button button)
             mMessage.clear();
             mSelected.reset();
             mOverlay.reset();
-            mHandPage = 0;
+            mHandStart = 0;
             break;
     }
 }

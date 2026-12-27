@@ -4,9 +4,11 @@
 #include "milk/core/BattleTypes.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <numbers>
 #include <string>
 #include <utility>
 #include <variant>
@@ -297,6 +299,97 @@ void Game::drawMap(Screen& s) const
          kGold);
 }
 
+Button handPose(std::uint32_t id, float slot, float lift)
+{
+    // 同一条圆弧用于静止布局、直接拖动和吸附。屏幕上方为圆弧顶点。
+    constexpr float kRadius = 855.0f;
+    const float angle = slot * 10.8f;
+    const float radians = angle * std::numbers::pi_v<float> / 180;
+    const float scale = 0.94f - 0.09f * std::abs(slot) + 0.11f * lift;
+    const int w = static_cast<int>(std::lround(204 * scale));
+    const int h = static_cast<int>(std::lround(247 * scale));
+    const int x = 640 + static_cast<int>(std::lround(kRadius * std::sin(radians)));
+    const int y =
+        536 + static_cast<int>(std::lround(kRadius * (1 - std::cos(radians)) - 25 * lift));
+    return {{x - w / 2, y - h / 2, w, h}, Action::Select, id, angle};
+}
+
+void Game::drawHand(Screen& s, const std::vector<BattleCard>& hand) const
+{
+    const auto count = std::min(kVisibleCards, hand.size());
+    if (!count)
+    {
+        return;
+    }
+    const float middle = mSelected ? static_cast<float>(count / 2) : (count - 1) * 0.5f;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        const auto& instance = hand[(mHandStart + i) % hand.size()];
+        const bool active = mSelected == instance.id;
+        Screen face;
+        drawCard(face, instance.definition, 0, 0, active);
+        s.hand.push_back({static_cast<std::uint32_t>(instance.id),
+                          static_cast<float>(i) - middle,
+                          active,
+                          std::move(face.items)});
+    }
+    // 中间牌压住两侧牌，先画的牌最后命中。
+    std::stable_sort(s.hand.begin(),
+                     s.hand.end(),
+                     [](const HandCard& a, const HandCard& b)
+                     {
+                         return std::abs(a.slot) > std::abs(b.slot);
+                     });
+    for (const auto& card : s.hand)
+    {
+        s.buttons.push_back(handPose(card.id, card.slot, card.raised ? 1.0f : 0.0f));
+    }
+    if (hand.size() > 1)
+    {
+        button(s, {63, 515, 76, 68}, "<", Action::Previous);
+        button(s, {1141, 515, 76, 68}, ">", Action::Next);
+    }
+    const auto index = (mHandStart + count / 2) % hand.size();
+    panel(s, {565, 673, 150, 39}, kInk, kBorder);
+    text(s,
+         {566, 674, 148, 36},
+         "手牌 " + to_string(index + 1) + " / " + to_string(hand.size()),
+         18,
+         kPaper);
+}
+
+namespace
+{
+// 像素台阶投影贴合地砖，飞行单位的落点仍在地面上。
+void shadow(Screen& s, int x, int y, int width, bool airborne)
+{
+    for (int row = -3; row <= 3; ++row)
+    {
+        const int half = width * (20 - row * row) / 40;
+        box(s, {x - half, y + row * 3 - 1, half * 2, 3}, 0x170f31, airborne ? 60 : 94);
+    }
+    if (!airborne)
+    {
+        box(s, {x - width / 3, y - 3, width * 2 / 3, 7}, 0x180f2b, 95);
+    }
+}
+
+void markTarget(Screen& s, Rect r)
+{
+    // 留空中央区域，让场地的透视线穿过瞄准标记。
+    for (int a : {0, 1})
+    {
+        for (int b : {0, 1})
+        {
+            const int x = r.x + a * r.w;
+            const int y = r.y + b * r.h;
+            box(s, {x - a * 28, y - b * 5, 28, 5}, kGold);
+            box(s, {x - a * 5, y - b * 24, 5, 24}, kGold);
+        }
+    }
+}
+} // namespace
+
 void Game::drawBattle(Screen& s) const
 {
     const auto& state = *mRun.battleState();
@@ -306,56 +399,63 @@ void Game::drawBattle(Screen& s) const
     const bool canUse = def && def->cost <= hero.energy;
     const auto& node = *mRun.findNode(mRun.state().path.back());
     const bool boss = node.kind == NodeKind::Boss;
-    panel(s, {38, 86, 286, 51}, kInk, kBorder);
-    text(s, {42, 87, 278, 49}, node.name + "   ·   回合 " + to_string(state.turn), 21);
-    const auto& avatar = kHeroes[mHeroIndex];
-    sprite(s, {138, 142, 196, 196}, avatar.sprite);
-    panel(s, {71, 340, 330, 48}, kInk, kBorder);
-    text(s, {74, 340, 88, 48}, avatar.name, 23, kGold);
-    box(s, {161, 351, 2, 26}, kBorder);
-    text(s,
-         {165, 340, 232, 48},
-         "能量 " + to_string(hero.energy) + "    护盾 " + to_string(hero.body.shields),
-         23,
-         kMint);
-    for (std::size_t i = 0; i < state.enemies.size(); ++i)
+    text(s, {201, 13, 266, 48}, node.name + "   ·   回合 " + to_string(state.turn), 21, kPaper);
+
+    // 先绘制远处的飞行敌人，再绘制近处的地面单位，不改变逻辑目标顺序。
+    for (std::size_t n = state.enemies.size(); n > 0; --n)
     {
+        const auto i = n - 1;
         const auto& enemy = state.enemies[i];
         if (enemy.body.health == 0)
         {
             continue;
         }
-        const int x = state.enemies.size() == 1 ? 943 : 783 + static_cast<int>(i) * 298;
+        const bool flying = i == 1;
+        const int x = state.enemies.size() == 1 ? 937 : (flying ? 1085 : 840);
+        const int floor = flying ? 288 : 354;
+        const int size = boss ? 242 : (flying ? 154 : 195);
+        const int top = floor - size + (flying ? -15 : 19);
+        const int intentY = top - (flying ? 22 : 39);
+        const int barWidth = flying ? 168 : 200;
+        const int left = x - barWidth / 2;
         const bool aim = canUse && targeted(*def);
-        const Rect bounds{x - 128, 88, 256, 302};
+        const Rect bounds{left - 13, intentY - 7, barWidth + 26, floor + 61 - intentY};
+        shadow(s, x, floor, flying ? 109 : size - 24, flying);
+        sprite(s, {x - size / 2, top, size, size}, boss ? "king" : (flying ? "bat" : "cap"));
+        panel(s, {left, intentY, barWidth, 37}, kInk, aim ? kGold : kBorder);
+        text(s,
+             {left, intentY, barWidth, 36},
+             "攻击 " + to_string(enemy.attack) + "   防御 " + to_string(enemy.body.defense),
+             19,
+             kRose);
+        panel(s, {left, floor + 10, barWidth, 38}, kInk, aim ? kGold : kBorder);
+        box(s,
+            {left + 6, floor + 39, (barWidth - 12) * enemy.body.health / enemy.body.maxHealth, 5},
+            kRose);
+        text(s, {left, floor + 9, barWidth, 31}, hp(enemy.body.health, enemy.body.maxHealth), 19);
         if (aim)
         {
-            box(s, bounds, kGold, 44);
-            box(s, {bounds.x, bounds.y, bounds.w, 4}, kGold);
-            box(s, {bounds.x, bounds.y + bounds.h - 4, bounds.w, 4}, kGold);
-            box(s, {bounds.x, bounds.y, 4, bounds.h}, kGold);
-            box(s, {bounds.x + bounds.w - 4, bounds.y, 4, bounds.h}, kGold);
+            markTarget(s, bounds);
             s.buttons.push_back({bounds, Action::Target, static_cast<std::uint32_t>(enemy.id)});
         }
-        const int size = boss ? 200 : 174;
-        sprite(s, {x - size / 2, 338 - size, size, size}, boss ? "king" : (i == 0 ? "cap" : "bat"));
-        panel(s, {x - 110, 96, 220, 42}, kInk, aim ? kGold : kBorder);
-        text(s,
-             {x - 109, 96, 218, 42},
-             "攻击 " + to_string(enemy.attack) + "    防御 " + to_string(enemy.body.defense),
-             20,
-             kRose);
-        panel(s, {x - 111, 336, 222, 48}, kInk, kBorder);
-        box(s, {x - 104, 373, 208 * enemy.body.health / enemy.body.maxHealth, 6}, kRose);
-        text(s, {x - 108, 336, 216, 37}, hp(enemy.body.health, enemy.body.maxHealth), 21);
     }
-    box(s, {0, 389, 1280, 46}, kInk, 193);
-    box(s, {0, 435, 1280, 285}, kInk, 230);
-    box(s, {0, 435, 1280, 3}, kBorder);
+    const auto& avatar = kHeroes[mHeroIndex];
+    shadow(s, 247, 362, mHeroIndex == 0 ? 145 : 200, false);
+    sprite(s, {131, 139, 232, 232}, avatar.sprite);
+    panel(s, {99, 376, 296, 43}, kInk, kBorder);
+    text(s, {100, 376, 84, 43}, avatar.name, 22, kGold);
+    box(s, {183, 385, 2, 25}, kBorder);
+    text(s,
+         {188, 376, 202, 43},
+         "能量 " + to_string(hero.energy) + "   护盾 " + to_string(hero.body.shields),
+         21,
+         kMint);
+
     if (state.phase == Phase::Grace)
     {
-        text(s, {224, 462, 832, 60}, hero.hasEnded ? "结束本回合？" : "没有可用的手牌", 31, kGold);
-        text(s, {224, 521, 832, 42}, "剩余手牌将被弃置，随后敌方行动", 22, kLilac);
+        panel(s, {270, 444, 740, 246}, kInk, kBorder);
+        text(s, {284, 462, 712, 60}, hero.hasEnded ? "结束本回合？" : "没有可用的手牌", 31, kGold);
+        text(s, {284, 521, 712, 42}, "剩余手牌将被弃置，随后敌方行动", 22, kLilac);
         if (hero.hasEnded)
         {
             button(s, {369, 607, 246, 64}, "撤销结束", Action::Undo);
@@ -363,36 +463,30 @@ void Game::drawBattle(Screen& s) const
         button(s, {hero.hasEnded ? 665 : 517, 607, 246, 64}, "确认结束", Action::Confirm, kGold);
         return;
     }
+
     if (def)
     {
         const auto tip =
             !canUse ? "能量不足" : (targeted(*def) ? "点击金框中的敌人" : "点击右侧按钮打出");
-        text(s, {315, 382, 650, 52}, mNames.at(def->id) + "    ·    " + tip, 23, kGold);
-        button(s, {24, 391, 127, 53}, "详情", Action::Inspect);
-        button(s, {165, 391, 127, 53}, "取消", Action::Cancel);
+        panel(s, {424, 326, 292, 45}, kInk, kGold);
+        text(s, {429, 327, 282, 42}, tip, 22, kGold);
+        button(s, {16, 630, 85, 59}, "详情", Action::Inspect);
+        button(s, {109, 630, 85, 59}, "取消", Action::Cancel);
         if (canUse && !targeted(*def))
         {
-            button(s, {1018, 386, 233, 61}, "打出卡牌", Action::Use, kMint);
+            button(s, {1089, 630, 175, 59}, "打出卡牌", Action::Use, kMint);
         }
     }
     else
     {
-        text(s, {149, 384, 837, 52}, mMessage.empty() ? "选择一张手牌" : mMessage, 22, kWhite);
-        button(s, {1018, 386, 233, 61}, "结束回合", Action::End, kGold);
+        if (!mMessage.empty())
+        {
+            panel(s, {393, 309, 324, 56}, kInk, kBorder);
+            text(s, {401, 311, 308, 50}, mMessage, 20, kWhite);
+        }
+        button(s, {1089, 630, 175, 59}, "结束回合", Action::End, kGold);
     }
-    const auto start = mHandPage * kPageSize;
-    const auto count = std::min(kPageSize, hero.hand.size() - start);
-    const int left = 640 - static_cast<int>(count) * 112 + 10;
-    for (std::size_t i = 0; i < count; ++i)
-    {
-        const auto& instance = hero.hand[start + i];
-        const int x = left + static_cast<int>(i) * 224;
-        const int y = mSelected == instance.id ? 448 : 459;
-        drawCard(s, instance.definition, x, y, mSelected == instance.id);
-        s.buttons.push_back(
-            {{x, y, 204, 247}, Action::Select, static_cast<std::uint32_t>(instance.id)});
-    }
-    pages(s, mHandPage, hero.hand.size(), 539);
+    drawHand(s, hero.hand);
 }
 
 void Game::drawReward(Screen& s) const
@@ -417,6 +511,7 @@ void Game::drawReward(Screen& s) const
 void Game::drawOverlay(Screen& s) const
 {
     s.buttons.clear();
+    s.hand.clear();
     box(s, {0, 0, 1280, 720}, kInk, 234);
     if (mOverlay == Action::Restart)
     {
@@ -483,32 +578,38 @@ Screen Game::screen() const
     const auto& state = mRun.state();
     const bool fight = state.phase == RunPhase::Battle;
     box(s, {0, 0, 1280, 720}, kInk);
-    sprite(s, {0, fight ? -33 : 0, 1280, 720}, fight ? "arena" : "tower");
+    sprite(s, {0, 0, 1280, 720}, fight ? "arena" : "tower");
     if (!fight)
     {
         box(s, {0, 0, 1280, 720}, kInk, state.phase == RunPhase::Map ? 58 : 160);
     }
-    box(s, {0, 0, 1280, 72}, kInk, 242);
-    box(s, {0, 71, 1280, 2}, kBorder);
-    sprite(s, {23, 12, 48, 48}, "heart");
-    text(s, {79, 10, 135, 51}, hp(state.health, state.maxHealth), 25, kWhite);
     if (fight)
     {
+        panel(s, {15, 11, 456, 53}, kInk, kBorder);
+        sprite(s, {27, 16, 42, 42}, "heart");
+        text(s, {68, 12, 124, 50}, hp(state.health, state.maxHealth), 22);
+        box(s, {197, 22, 2, 31}, kBorder);
         const auto& hero = mRun.battleState()->characters.front();
-        button(s, {259, 9, 157, 52}, "抽牌 " + to_string(hero.drawPile.size()), Action::Draw);
-        button(s, {434, 9, 157, 52}, "弃牌 " + to_string(hero.discard.size()), Action::Discard);
-        button(s, {609, 9, 157, 52}, "消耗 " + to_string(hero.exhausted.size()), Action::Exhaust);
+        button(s, {647, 11, 111, 50}, "抽牌 " + to_string(hero.drawPile.size()), Action::Draw);
+        button(s, {767, 11, 111, 50}, "弃牌 " + to_string(hero.discard.size()), Action::Discard);
+        button(s, {887, 11, 111, 50}, "消耗 " + to_string(hero.exhausted.size()), Action::Exhaust);
+        button(s, {1007, 11, 119, 50}, "牌组 " + to_string(state.deck.size()), Action::Deck);
+        button(s, {1135, 11, 130, 50}, "重新开始", Action::Restart);
     }
     else
     {
+        box(s, {0, 0, 1280, 72}, kInk, 242);
+        box(s, {0, 71, 1280, 2}, kBorder);
+        sprite(s, {23, 12, 48, 48}, "heart");
+        text(s, {79, 10, 135, 51}, hp(state.health, state.maxHealth), 25, kWhite);
         text(s,
              {234, 10, 308, 52},
              std::string(kHeroes[mHeroIndex].name) + "   /   星露远征",
              22,
              kMint);
+        button(s, {900, 9, 178, 52}, "牌组 " + to_string(state.deck.size()), Action::Deck);
+        button(s, {1094, 9, 160, 52}, "重新开始", Action::Restart);
     }
-    button(s, {900, 9, 178, 52}, "牌组 " + to_string(state.deck.size()), Action::Deck);
-    button(s, {1094, 9, 160, 52}, "重新开始", Action::Restart);
     switch (state.phase)
     {
         case RunPhase::Map:

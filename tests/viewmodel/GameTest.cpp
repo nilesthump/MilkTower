@@ -96,6 +96,30 @@ bool hasSprite(const Game& game, std::string_view key)
                                });
 }
 
+// 保留绘制顺序，末项是重叠时最先响应点击的牌。
+std::vector<Button> handButtons(const Game& game)
+{
+    std::vector<Button> cards;
+    for (const auto& button : game.screen().buttons)
+    {
+        if (button.action == Action::Select)
+        {
+            cards.push_back(button);
+        }
+    }
+    return cards;
+}
+
+Button focusedCard(const Game& game)
+{
+    const auto cards = handButtons(game);
+    if (cards.empty())
+    {
+        throw std::runtime_error("未显示手牌");
+    }
+    return cards.back();
+}
+
 TEST_F(GameScreen, FiveHeroesShareTheSameRouteDeckAndOpeningBattle)
 {
     constexpr std::array kSprites{"frog", "egg", "mouse", "chicken", "dog"};
@@ -153,6 +177,17 @@ TEST_F(GameScreen, SelectedCardHitsOnlyChosenTargetAndCancelSpendsNothing)
     tap(game, Action::Select, 2);
     EXPECT_TRUE(has(game, Action::Target));
     EXPECT_FALSE(has(game, Action::Use));
+    const auto frame = game.screen();
+    const auto cap = std::ranges::find(frame.items, "cap", &Item::value);
+    const auto bat = std::ranges::find(frame.items, "bat", &Item::value);
+    ASSERT_NE(cap, frame.items.end());
+    ASSERT_NE(bat, frame.items.end());
+    EXPECT_GT(cap->rect.w, bat->rect.w);
+    EXPECT_GT(cap->rect.y + cap->rect.h, bat->rect.y + bat->rect.h);
+    EXPECT_TRUE(findButton(game, Action::Target, 1)
+                    .contains(cap->rect.x + cap->rect.w / 2, cap->rect.y + cap->rect.h / 2));
+    EXPECT_TRUE(findButton(game, Action::Target, 2)
+                    .contains(bat->rect.x + bat->rect.w / 2, bat->rect.y + bat->rect.h / 2));
     game.back();
     EXPECT_FALSE(has(game, Action::Target));
     EXPECT_EQ(*game.run().battleState(), opening);
@@ -265,29 +300,124 @@ TEST_F(GameScreen, UnaffordableSelectionCannotBeSubmitted)
     EXPECT_TRUE(has(game, Action::Target));
 }
 
-TEST_F(GameScreen, HandPaginationUsesTheInstanceShownOnTheSecondPage)
+TEST(HandHit, RotatedButtonUsesTheActualCardOutline)
+{
+    Button card{{40, 80, 120, 40}, Action::Select};
+    card.angle = 45;
+    EXPECT_TRUE(card.contains(100, 100));
+    EXPECT_TRUE(card.contains(132, 132));
+    EXPECT_FALSE(card.contains(132, 68));
+    EXPECT_FALSE(card.contains(140, 100));
+}
+
+TEST_F(GameScreen, CurvedHandSelectsTheUpperCardAtAnOverlap)
+{
+    mSetup.deck.assign(5, DefinitionId{2});
+    Game game(mSetup, mNames);
+    tap(game, Action::Route, 11);
+    const auto cards = handButtons(game);
+    ASSERT_EQ(cards.size(), 5U);
+    const auto& center = cards.back();
+    const auto [left, right] = std::ranges::minmax_element(cards,
+                                                           {},
+                                                           [](const Button& card)
+                                                           {
+                                                               return card.rect.x + card.rect.w / 2;
+                                                           });
+    EXPECT_LT(left->angle, 0);
+    EXPECT_GT(right->angle, 0);
+    EXPECT_LT(center.rect.y, left->rect.y);
+    EXPECT_LT(center.rect.y, right->rect.y);
+
+    const auto& r = center.rect;
+    for (int y = r.y; y < r.y + r.h; ++y)
+    {
+        for (int x : {r.x + 1, r.x + r.w - 2})
+        {
+            const bool overlap =
+                std::ranges::any_of(cards,
+                                    [&](const Button& card)
+                                    {
+                                        return card.id != center.id && card.contains(x, y);
+                                    });
+            if (overlap && center.contains(x, y))
+            {
+                game.tap(x, y);
+                tap(game, Action::Target, 1);
+                const auto& discard = game.run().battleState()->characters.front().discard;
+                ASSERT_EQ(discard.size(), 1U);
+                EXPECT_EQ(discard.front().id, battle::CardId{center.id});
+                return;
+            }
+        }
+    }
+    FAIL() << "中央牌与相邻牌没有可验证的重叠区域";
+}
+
+TEST_F(GameScreen, WheelWrapsAndPlaysTheSelectedInstanceOfSixIdenticalCards)
 {
     mSetup.deck.assign(6, DefinitionId{2});
     mSetup.handSize = 6;
     Game game(mSetup, mNames);
     tap(game, Action::Route, 11);
     ASSERT_NE(game.run().battleState(), nullptr);
-    const auto last = game.run().battleState()->characters.front().hand.at(5);
-    tap(game, Action::Select);
+    const auto opening = *game.run().battleState();
+    const auto& hand = opening.characters.front().hand;
+    const auto last = static_cast<std::uint32_t>(hand.at(5).id);
+    const auto initial = handButtons(game);
+    ASSERT_EQ(initial.size(), 5U);
+    EXPECT_EQ(initial.back().id, static_cast<std::uint32_t>(hand.at(2).id));
+    EXPECT_EQ(std::ranges::find(initial, last, &Button::id), initial.end());
+    tap(game, Action::Select, initial.back().id);
     ASSERT_TRUE(has(game, Action::Target));
     tap(game, Action::Next);
     EXPECT_FALSE(has(game, Action::Target));
-    tap(game, Action::Select, static_cast<std::uint32_t>(last.id));
+    EXPECT_EQ(focusedCard(game).id, static_cast<std::uint32_t>(hand.at(3).id));
+    const auto edge = findButton(game, Action::Select, last);
+    tap(game, Action::Select, last);
+    const auto raised = focusedCard(game);
+    EXPECT_EQ(raised.id, last);
+    EXPECT_EQ(raised.angle, 0);
+    EXPECT_LT(raised.rect.y, edge.rect.y);
     tap(game, Action::Previous);
     EXPECT_FALSE(has(game, Action::Target));
-    tap(game, Action::Next);
-    tap(game, Action::Select, static_cast<std::uint32_t>(last.id));
+    EXPECT_TRUE(game.rotateHand(2));
+    EXPECT_EQ(focusedCard(game).id, static_cast<std::uint32_t>(hand.front().id));
+    EXPECT_TRUE(game.rotateHand(-1));
+    EXPECT_EQ(focusedCard(game).id, last);
+    EXPECT_EQ(*game.run().battleState(), opening);
+    tap(game, Action::Select, last);
     tap(game, Action::Target);
     const auto& hero = game.run().battleState()->characters.front();
     ASSERT_EQ(hero.discard.size(), 1U);
-    EXPECT_EQ(hero.discard.front(), last);
-    EXPECT_FALSE(has(game, Action::Previous));
-    EXPECT_FALSE(has(game, Action::Next));
+    EXPECT_EQ(hero.discard.front(), hand.at(5));
+    EXPECT_EQ(handButtons(game).size(), 5U);
+    EXPECT_TRUE(has(game, Action::Previous));
+    EXPECT_TRUE(has(game, Action::Next));
+}
+
+TEST_F(GameScreen, WheelIsBlockedByOverlaysAndGraceThenFollowsTheNewHand)
+{
+    mSetup.deck.assign(10, DefinitionId{2});
+    Game game(mSetup, mNames);
+    EXPECT_FALSE(game.rotateHand(1));
+    tap(game, Action::Route, 11);
+    ASSERT_TRUE(game.rotateHand(-1));
+    const auto focus = focusedCard(game).id;
+    tap(game, Action::Select, focus);
+    tap(game, Action::Inspect);
+    EXPECT_FALSE(game.rotateHand(1));
+    game.back();
+    EXPECT_TRUE(has(game, Action::Target));
+    EXPECT_EQ(focusedCard(game).id, focus);
+    game.back();
+    tap(game, Action::End);
+    EXPECT_FALSE(game.rotateHand(-1));
+    tap(game, Action::Confirm);
+    const auto& hand = game.run().battleState()->characters.front().hand;
+    ASSERT_EQ(hand.size(), 5U);
+    EXPECT_EQ(focusedCard(game).id, static_cast<std::uint32_t>(hand.at(2).id));
+    EXPECT_FALSE(has(game, Action::Target));
 }
 
 TEST_F(GameScreen, ExhaustThenSkipRewardPreservesPermanentDeck)
@@ -301,6 +431,9 @@ TEST_F(GameScreen, ExhaustThenSkipRewardPreservesPermanentDeck)
     tap(game, Action::Use);
     ASSERT_NE(game.run().battleState(), nullptr);
     EXPECT_EQ(game.run().battleState()->characters.front().exhausted.size(), 1U);
+    EXPECT_FALSE(game.rotateHand(1));
+    EXPECT_FALSE(has(game, Action::Previous));
+    EXPECT_FALSE(has(game, Action::Next));
     tap(game, Action::Select);
     tap(game, Action::Use);
     ASSERT_EQ(game.run().state().phase, RunPhase::Reward);
@@ -325,15 +458,17 @@ TEST_F(GameScreen, RepeatedTurnPassesReachDefeatAndAllowANewRun)
     EXPECT_EQ(game.run().state().phase, RunPhase::Map);
 }
 
-void playFromPage(Game& game)
+void playFromWheel(Game& game)
 {
-    const auto frame = game.screen();
-    for (const auto& button : frame.buttons)
+    auto cards = handButtons(game);
+    std::ranges::sort(cards,
+                      {},
+                      [](const Button& card)
+                      {
+                          return card.rect.x;
+                      });
+    for (const auto& button : cards)
     {
-        if (button.action != Action::Select)
-        {
-            continue;
-        }
         tap(game, Action::Select, button.id);
         if (has(game, Action::Use) || has(game, Action::Target))
         {
@@ -342,7 +477,7 @@ void playFromPage(Game& game)
         }
         tap(game, Action::Cancel);
     }
-    tap(game, Action::Next);
+    tap(game, has(game, Action::Next) ? Action::Next : Action::End);
 }
 
 // 从地图选路至通关只依靠界面公开的操作，不直接向 Run 提交命令。
@@ -373,7 +508,7 @@ TEST_F(GameScreen, WinsShippedTowerWithOnlyVisibleControls)
         }
         else
         {
-            playFromPage(game);
+            playFromWheel(game);
         }
     }
     ASSERT_EQ(game.run().state().phase, RunPhase::Victory);

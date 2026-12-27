@@ -82,12 +82,26 @@ struct Button
     Rect rect;
     Action action;
     std::uint32_t id = 0;
+    float angle = 0;
+    [[nodiscard]] bool contains(int x, int y) const;
 };
+
+// 牌面沿用 204 × 247 的局部坐标。槽位 0 在转盘顶点，正方向向右。
+struct HandCard
+{
+    std::uint32_t id;
+    float slot;
+    bool raised;
+    std::vector<Item> face;
+};
+
+[[nodiscard]] Button handPose(std::uint32_t id, float slot, float lift);
 
 struct Screen
 {
     std::vector<Item> items;
     std::vector<Button> buttons;
+    std::vector<HandCard> hand;
 };
 
 /// 单机界面持有逻辑会话。仅在主线程调用，重绘不提交命令或变更随机数。
@@ -98,9 +112,11 @@ public:
     [[nodiscard]] Screen screen() const;
     [[nodiscard]] const application::Run& run() const;
     void tap(int x, int y);
+    bool rotateHand(int steps);
     void back();
 
 private:
+    static constexpr std::size_t kVisibleCards = 5;
     void handle(Button button);
     void submit(const battle::Command& command);
     void play(std::optional<battle::EnemyId> target);
@@ -109,6 +125,7 @@ private:
     std::vector<battle::BattleCard> pile() const;
     void drawMap(Screen& screen) const;
     void drawBattle(Screen& screen) const;
+    void drawHand(Screen& screen, const std::vector<battle::BattleCard>& hand) const;
     void drawReward(Screen& screen) const;
     void drawOverlay(Screen& screen) const;
     void drawCard(Screen& screen, battle::DefinitionId id, int x, int y, bool active = false) const;
@@ -120,7 +137,7 @@ private:
     std::optional<battle::CardId> mSelected;
     std::optional<Action> mOverlay;
     std::size_t mPage = 0;
-    std::size_t mHandPage = 0;
+    std::size_t mHandStart = 0;
     std::string mMessage;
 };
 } // namespace milk::viewmodel

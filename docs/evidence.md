@@ -1,5 +1,7 @@
 # 最新验证摘要
 
+**战场纵深与手牌转盘**　Linux 本地 Debug 和 Release 各 67/67 通过，公开头单独编译通过。[转盘测试](../tests/viewmodel/GameTest.cpp)覆盖旋转边界、重叠命中、六张同名牌的实例选择、弹窗与回合切换。Axmol Release 客户端在 Linux 虚拟显示器上进入[露台战斗](screenshots/Battle.png)。鼠标左右拖动能往返，方向键和滚轮各将第 3 张转到第 4 张再转回。打开牌组时输入不会转动下方手牌。
+
 **单机选角与实战**　Linux 本地 Debug 和 Release 各 64/64 通过，公开头单独编译通过。[界面测试](../tests/viewmodel/GameTest.cpp)核对五角色同种子开局、弹层阻断、首次选路后锁定、登顶与重开。复现见[构建与测试](development/build.md)，用例对应关系见[规则样例](gameplay/README.md)。
 
 本地运行 Axmol Release 客户端，在虚拟显示器上逐一点击[五个选角按钮](screenshots/Map.png)，再点苔石小径进入[首场战斗](screenshots/Battle.png)。五局均完成选牌和指定目标。奶蛙、奶鸡的击掌造成 3 点伤害，奶鼠、奶狗的重击造成 10 点伤害，奶蛋的飞针造成 10 点伤害并抽一张。每次启动会重新洗牌，复测时按实际手牌操作。

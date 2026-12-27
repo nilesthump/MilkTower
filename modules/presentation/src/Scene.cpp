@@ -7,12 +7,14 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace milk::presentation
 {
@@ -29,7 +31,7 @@ ax::Color3B color(std::uint32_t rgb)
             static_cast<std::uint8_t>(rgb)};
 }
 
-void label(ax::Scene& scene, const Item& item)
+void label(ax::Node& scene, const Item& item, int height = 720)
 {
     const auto& r = item.rect;
     auto* node = ax::Label::createWithTTF(item.value,
@@ -44,7 +46,7 @@ void label(ax::Scene& scene, const Item& item)
     }
     node->setOverflow(ax::Label::Overflow::SHRINK);
     node->setColor(color(item.rgb));
-    node->setPosition(r.x + r.w * 0.5f, 720 - r.y - r.h * 0.5f);
+    node->setPosition(r.x + r.w * 0.5f, height - r.y - r.h * 0.5f);
     scene.addChild(node);
 }
 
@@ -87,6 +89,10 @@ ax::Sprite* image(const Item& item)
     }
     const bool landscape = item.value == "tower" || item.value == "arena";
     const char* path = landscape ? "art/Valley.png" : "art/Atlas.png";
+    if (item.value == "arena" && ax::FileUtils::getInstance()->isFileExist("art/Terrace.png"))
+    {
+        path = "art/Terrace.png";
+    }
     if (!ax::FileUtils::getInstance()->isFileExist(path))
     {
         return nullptr;
@@ -106,7 +112,7 @@ ax::Sprite* image(const Item& item)
     return nullptr;
 }
 
-void draw(ax::Scene& scene, const Item& item)
+void draw(ax::Node& scene, const Item& item, int height = 720)
 {
     const auto& r = item.rect;
     if (r.w <= 0 || r.h <= 0)
@@ -115,7 +121,7 @@ void draw(ax::Scene& scene, const Item& item)
     }
     if (item.kind == Kind::Text)
     {
-        label(scene, item);
+        label(scene, item, height);
         return;
     }
     if (item.kind == Kind::Box)
@@ -125,7 +131,7 @@ void draw(ax::Scene& scene, const Item& item)
             ax::LayerColor::create({rgb.r, rgb.g, rgb.b, static_cast<std::uint8_t>(item.opacity)},
                                    r.w,
                                    r.h);
-        node->setPosition(r.x, 720 - r.y - r.h);
+        node->setPosition(r.x, height - r.y - r.h);
         scene.addChild(node);
         return;
     }
@@ -134,7 +140,7 @@ void draw(ax::Scene& scene, const Item& item)
         const auto size = node->getContentSize();
         node->getTexture()->setAliasTexParameters();
         node->setScale(std::min(r.w / size.width, r.h / size.height));
-        node->setPosition(r.x + r.w * 0.5f, 720 - r.y - r.h * 0.5f);
+        node->setPosition(r.x + r.w * 0.5f, height - r.y - r.h * 0.5f);
         node->setOpacity(static_cast<std::uint8_t>(item.opacity));
         scene.addChild(node);
         return;
@@ -150,17 +156,206 @@ void draw(ax::Scene& scene, const Item& item)
     draw(scene,
          {Kind::Box,
           {r.x + r.w / 8, r.y + r.h / 8, r.w * 3 / 4, r.h * 3 / 4},
-          hero ? 0x82efc1u : 0xffcc83u});
-    label(scene, {Kind::Text, r, 0x16152e, 22, hero ? found->name : item.value});
+          hero ? 0x82efc1u : 0xffcc83u},
+         height);
+    label(scene, {Kind::Text, r, 0x16152e, 22, hero ? found->name : item.value}, height);
 }
 
-void repaint(ax::Scene& scene, const Game& game)
+// 仅在页面内容变更时创建节点。拖动与吸附只更新根节点的变换，牌面文字不随帧重建。
+class HandWheel
 {
-    scene.removeAllChildren();
+    struct Card
+    {
+        ax::Node* group;
+        std::uint32_t id;
+        float slot;
+        float lift;
+        float targetSlot;
+        float targetLift;
+    };
+
+public:
+    void attach(ax::Scene& scene, const std::vector<viewmodel::HandCard>& hand)
+    {
+        auto previous = std::move(mCards);
+        mCards.clear();
+        for (const auto& card : hand)
+        {
+            auto* group = ax::Node::create();
+            group->setContentSize({204, 247});
+            group->setAnchorPoint({0.5f, 0.5f});
+            group->setCascadeOpacityEnabled(true);
+            scene.addChild(group);
+            for (const auto& part : card.face)
+            {
+                draw(*group, part, 247);
+            }
+            const auto it = std::ranges::find(previous, card.id, &Card::id);
+            const float lift = card.raised ? 1.0f : 0.0f;
+            float start = card.slot;
+            if (it != previous.end())
+            {
+                start = it->slot;
+            }
+            // 循环换边的牌从外沿进入，避免穿越中央。
+            if (std::abs(start - card.slot) > 2.1f ||
+                (it == previous.end() && !previous.empty() && std::abs(card.slot) > 1.5f))
+            {
+                start = card.slot * 1.26f;
+            }
+            mCards.push_back(
+                {group, card.id, start, it == previous.end() ? lift : it->lift, card.slot, lift});
+            place(mCards.back());
+        }
+    }
+
+    void update(float dt)
+    {
+        if (mDragging)
+        {
+            return;
+        }
+        const float t = 1.0f - std::exp(-21.0f * dt);
+        for (auto& card : mCards)
+        {
+            if (card.slot == card.targetSlot && card.lift == card.targetLift)
+            {
+                continue;
+            }
+            card.slot += (card.targetSlot - card.slot) * t;
+            card.lift += (card.targetLift - card.lift) * t;
+            if (std::abs(card.targetSlot - card.slot) + std::abs(card.targetLift - card.lift) <
+                0.003f)
+            {
+                card.slot = card.targetSlot;
+                card.lift = card.targetLift;
+            }
+            place(card);
+        }
+    }
+
+    bool begin(ax::Touch& touch)
+    {
+        if (mTouch != -1)
+        {
+            return false;
+        }
+        mTouch = touch.getID();
+        const auto start = touch.getStartLocation();
+        mCanDrag =
+            mCards.size() > 1 && start.y <= 338 && start.y >= 0 && start.x > 195 && start.x < 1085;
+        mSteps = 0;
+        return true;
+    }
+
+    // 只在跨过半个槽位时更新可见窗口；其余位移跟手，不向战斗提交指令。
+    void move(ax::Touch& touch, ax::Scene& scene, Game& game);
+
+    void end(ax::Touch& touch, Game& game, bool cancelled)
+    {
+        const bool drag = mDragging;
+        mDragging = false;
+        mTouch = -1;
+        auto p = touch.getLocation();
+        if (cancelled || drag || p.distance(touch.getStartLocation()) >= 24 || p.x < 0 || p.y < 0 ||
+            p.x >= 1280 || p.y >= 720)
+        {
+            return;
+        }
+        const int x = static_cast<int>(p.x);
+        const int y = static_cast<int>(720 - p.y);
+        // 吸附途中按当前画面命中，再映射到同一实例的静止位置。
+        const Card* hit = nullptr;
+        for (const auto& card : mCards)
+        {
+            if (viewmodel::handPose(card.id, card.slot, card.lift).contains(x, y) &&
+                (!hit || card.group->getLocalZOrder() >= hit->group->getLocalZOrder()))
+            {
+                hit = &card;
+            }
+        }
+        if (hit)
+        {
+            const auto r = viewmodel::handPose(hit->id, hit->targetSlot, hit->targetLift).rect;
+            game.tap(r.x + r.w / 2, r.y + r.h / 2);
+            return;
+        }
+        // 牌尚未移动到的空隙仍是空白，不能选中正要经过的牌。
+        for (const auto& card : mCards)
+        {
+            if (viewmodel::handPose(card.id, card.targetSlot, card.targetLift).contains(x, y))
+            {
+                game.back();
+                return;
+            }
+        }
+        game.tap(x, y);
+    }
+
+    bool busy() const
+    {
+        return mTouch != -1;
+    }
+
+private:
+    static void place(const Card& card)
+    {
+        const auto pose = viewmodel::handPose(card.id, card.slot, card.lift);
+        const auto& r = pose.rect;
+        auto* node = card.group;
+        node->setPosition(r.x + r.w * 0.5f, 720 - r.y - r.h * 0.5f);
+        node->setScale(r.w / 204.0f, r.h / 247.0f);
+        node->setRotation(pose.angle);
+        node->setLocalZOrder(300 - static_cast<int>(100 * std::abs(card.slot)));
+        const auto opacity = std::clamp(3.0f - std::abs(card.slot), 0.0f, 1.0f);
+        node->setOpacity(static_cast<std::uint8_t>(255 * opacity));
+    }
+
+    std::vector<Card> mCards;
+    int mTouch = -1;
+    int mSteps = 0;
+    bool mCanDrag = false;
+    bool mDragging = false;
+};
+
+void repaint(ax::Scene& scene, const Game& game, HandWheel& wheel)
+{
     const auto frame = game.screen();
+    scene.removeAllChildren();
     for (const auto& item : frame.items)
     {
         draw(scene, item);
+    }
+    wheel.attach(scene, frame.hand);
+}
+
+void HandWheel::move(ax::Touch& touch, ax::Scene& scene, Game& game)
+{
+    if (!mCanDrag)
+    {
+        return;
+    }
+    const auto delta = touch.getLocation() - touch.getStartLocation();
+    if (!mDragging && (std::abs(delta.x) < 18 || std::abs(delta.x) < std::abs(delta.y)))
+    {
+        return;
+    }
+    mDragging = true;
+    const float offset = -delta.x / 160.0f;
+    const int steps = static_cast<int>(std::round(offset));
+    if (steps != mSteps)
+    {
+        if (game.rotateHand(steps - mSteps))
+        {
+            repaint(scene, game, *this);
+        }
+        mSteps = steps;
+    }
+    for (auto& card : mCards)
+    {
+        card.slot = card.targetSlot + steps - offset;
+        card.lift = card.targetLift;
+        place(card);
     }
 }
 
@@ -169,13 +364,14 @@ void repaint(ax::Scene& scene, const Game& game)
 void capture(ax::Scene* scene,
              const std::shared_ptr<Game>& game,
              const std::string& dir,
+             const std::shared_ptr<HandWheel>& wheel,
              bool first)
 {
     scene->scheduleOnce(
-        [scene, game, dir, first](float)
+        [scene, game, dir, wheel, first](float)
         {
             ax::utils::captureScreen(
-                [scene, game, dir, first](bool ok, std::string_view)
+                [scene, game, dir, wheel, first](bool ok, std::string_view)
                 {
                     if (!ok || !first)
                     {
@@ -183,8 +379,8 @@ void capture(ax::Scene* scene,
                         return;
                     }
                     game->tap(361, 283);
-                    repaint(*scene, *game);
-                    capture(scene, game, dir, false);
+                    repaint(*scene, *game, *wheel);
+                    capture(scene, game, dir, wheel, false);
                 },
                 dir + (first ? "/Map.png" : "/Battle.png"));
         },
@@ -203,40 +399,73 @@ ax::Scene* makeScene(std::shared_ptr<Game> game, std::string diagnostic)
               {Kind::Text, {100, 180, 1080, 360}, 0xffd079, 27, "资源加载失败\n" + diagnostic});
         return scene;
     }
-    repaint(*scene, *game);
+    auto wheel = std::make_shared<HandWheel>();
+    repaint(*scene, *game, *wheel);
+    scene->schedule(
+        [wheel](float dt)
+        {
+            wheel->update(dt);
+        },
+        "hand-motion");
     auto* dispatcher = ax::Director::getInstance()->getEventDispatcher();
     auto* touch = ax::EventListenerTouchOneByOne::create();
     touch->setSwallowTouches(true);
-    touch->onTouchBegan = [](ax::Touch*, ax::Event*)
+    touch->onTouchBegan = [wheel](ax::Touch* tap, ax::Event*)
     {
-        return true;
+        return wheel->begin(*tap);
     };
-    touch->onTouchEnded = [game, scene](ax::Touch* tap, ax::Event*)
+    touch->onTouchMoved = [game, scene, wheel](ax::Touch* tap, ax::Event*)
     {
-        const auto p = tap->getLocation();
-        if (p.distance(tap->getStartLocation()) < 32 && p.x >= 0 && p.y >= 0 && p.x < 1280 &&
-            p.y < 720)
-        {
-            game->tap(static_cast<int>(p.x), static_cast<int>(720 - p.y));
-            repaint(*scene, *game);
-        }
+        wheel->move(*tap, *scene, *game);
+    };
+    touch->onTouchEnded = [game, scene, wheel](ax::Touch* tap, ax::Event*)
+    {
+        wheel->move(*tap, *scene, *game);
+        wheel->end(*tap, *game, false);
+        repaint(*scene, *game, *wheel);
+    };
+    touch->onTouchCancelled = [game, wheel](ax::Touch* tap, ax::Event*)
+    {
+        wheel->end(*tap, *game, true);
     };
     dispatcher->addEventListenerWithSceneGraphPriority(touch, scene);
-    const auto back = [game, scene]()
+    const auto back = [game, scene, wheel]()
     {
-        game->back();
-        repaint(*scene, *game);
+        if (!wheel->busy())
+        {
+            game->back();
+            repaint(*scene, *game, *wheel);
+        }
+    };
+    const auto turn = [game, scene, wheel](int steps)
+    {
+        if (!wheel->busy() && game->rotateHand(steps))
+        {
+            repaint(*scene, *game, *wheel);
+            return true;
+        }
+        return false;
     };
     auto* keys = ax::EventListenerKeyboard::create();
-    keys->onKeyReleased = [back](ax::EventKeyboard::KeyCode key, ax::Event*)
+    keys->onKeyReleased = [back, turn](ax::EventKeyboard::KeyCode key, ax::Event*)
     {
-        if (key == ax::EventKeyboard::KeyCode::KEY_ESCAPE)
+        using Key = ax::EventKeyboard::KeyCode;
+        if (key == Key::KEY_ESCAPE)
         {
             back();
+        }
+        else if (key == Key::KEY_LEFT_ARROW || key == Key::KEY_RIGHT_ARROW)
+        {
+            turn(key == Key::KEY_LEFT_ARROW ? -1 : 1);
         }
     };
     dispatcher->addEventListenerWithSceneGraphPriority(keys, scene);
     auto* mouse = ax::EventListenerMouse::create();
+    mouse->onMouseScroll = [turn](ax::EventMouse* event)
+    {
+        const float delta = event->getScrollY() == 0 ? event->getScrollX() : event->getScrollY();
+        return delta != 0 && turn(delta > 0 ? 1 : -1);
+    };
     mouse->onMouseDown = [back](ax::EventMouse* event)
     {
         if (event->getMouseButton() != ax::EventMouse::MouseButton::BUTTON_RIGHT)
@@ -250,7 +479,7 @@ ax::Scene* makeScene(std::shared_ptr<Game> game, std::string diagnostic)
 #if defined(__linux__) && !defined(__ANDROID__)
     if (const char* dir = std::getenv("MILK_SCREENSHOTS"))
     {
-        capture(scene, game, dir, true);
+        capture(scene, game, dir, wheel, true);
     }
 #endif
     return scene;
