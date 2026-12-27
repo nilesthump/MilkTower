@@ -21,6 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
@@ -40,12 +41,12 @@ jobs:
           done
       - name: Build debug APK
         run: |
-          "$AX_ROOT/templates/common/proj.android/gradlew" -p platform/android \
-            --no-daemon --max-workers=3 :app:assembleDebug
+          python tools/milk.py build android --config debug --ci --package
       - name: Verify APK, JNI and packaged resources
         run: |
           apk=build/MilkTower-Android-arm64-debug.apk
-          cp platform/android/app/build/outputs/apk/debug/app-debug.apk "$apk"
+          cp build/packages/*/*/android-debug/*.apk "$apk"
+          cp build/android/milk-build.json build/MilkTower-Android-build.json
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
           unzip -Z1 "$apk" > build/files.txt
           grep -Fx 'lib/arm64-v8a/libc++_shared.so' build/files.txt
@@ -63,6 +64,8 @@ jobs:
         if: github.event_name != 'pull_request'
         with:
           name: MilkTower-Android-arm64
-          path: build/MilkTower-Android-arm64-debug.apk
+          path: |
+            build/MilkTower-Android-arm64-debug.apk
+            build/MilkTower-Android-build.json
           if-no-files-found: error
           retention-days: 14

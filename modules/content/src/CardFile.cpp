@@ -124,24 +124,70 @@ struct Object
     }
 };
 
+template <typename Enum>
+Enum choice(const Object& object,
+            std::string_view key,
+            Enum fallback,
+            std::initializer_list<std::pair<std::string_view, Enum>> values)
+{
+    if (!object.value.contains(key))
+    {
+        return fallback;
+    }
+    const auto text = object.text(key);
+    for (const auto& [name, value] : values)
+    {
+        if (name == text)
+        {
+            return value;
+        }
+    }
+    object.fail(key, "未知枚举值 " + text);
+}
+
 Attack attackStep(const Object& step)
 {
-    step.check({"type", "id", "amount", "hits", "target"});
+    step.check(
+        {"type", "id", "phase", "when", "amount", "hits", "target", "source", "batch", "order"});
     Attack attack{step.integer("amount", 0)};
     if (step.value.contains("hits"))
     {
         attack.hits = step.integer("hits", 1, kMaxHits);
     }
-    if (step.value.contains("target"))
+    attack.target = choice(step,
+                           "target",
+                           Target::Selected,
+                           {{"selected", Target::Selected},
+                            {"allEnemies", Target::AllEnemies},
+                            {"randomEnemy", Target::RandomEnemy}});
+    attack.batch = choice(step,
+                          "batch",
+                          BatchMode::PerWave,
+                          {{"perWave", BatchMode::PerWave},
+                           {"perTarget", BatchMode::PerTarget},
+                           {"combined", BatchMode::Combined}});
+    attack.source = choice(step,
+                           "source",
+                           SourcePolicy::RequireAlive,
+                           {{"requireAlive", SourcePolicy::RequireAlive},
+                            {"requireDead", SourcePolicy::RequireDead},
+                            {"persistAfterDeath", SourcePolicy::PersistAfterDeath}});
+    if (step.value.contains("order"))
     {
-        const auto target = step.text("target");
-        if (target == "allEnemies")
+        std::set<EnemyId> seen;
+        for (const auto& entry : step.array("order", 64))
         {
-            attack.target = Target::AllEnemies;
-        }
-        else if (target != "selected")
-        {
-            step.fail("target", "仅支持 selected 或 allEnemies");
+            if (!entry.is_number_unsigned() || entry.get<std::uint64_t>() == 0 ||
+                entry.get<std::uint64_t>() > std::numeric_limits<std::uint32_t>::max())
+            {
+                step.fail("order", "敌人实例 ID 必须为正 32 位整数");
+            }
+            const auto id = EnemyId{entry.get<std::uint32_t>()};
+            if (!seen.insert(id).second)
+            {
+                step.fail("order", "敌人实例 ID 重复");
+            }
+            attack.order.push_back(id);
         }
     }
     return attack;
@@ -156,18 +202,18 @@ Step compileStep(const Object& step, const References& refs, const std::vector<S
     }
     if (type == "draw" || type == "shield")
     {
-        step.check({"type", "id", "count"});
+        step.check({"type", "id", "phase", "when", "count"});
         const int count = step.integer("count");
         return type == "draw" ? Step{Draw{count}} : Step{Shield{count}};
     }
     if (type == "heal")
     {
-        step.check({"type", "id", "amount"});
+        step.check({"type", "id", "phase", "when", "amount"});
         return Heal{step.integer("amount")};
     }
     if (type == "gainEnergy")
     {
-        step.check({"type", "id", "amount", "team"});
+        step.check({"type", "id", "phase", "when", "amount", "team"});
         if (step.value.contains("team") && !step.field("team").is_boolean())
         {
             step.fail("team", "需要布尔值");
@@ -184,18 +230,132 @@ Step compileStep(const Object& step, const References& refs, const std::vector<S
         }
         if (type == "drain")
         {
-            step.check({"type", "id", "from"});
+            step.check({"type", "id", "phase", "when", "from"});
             return Drain{it->second};
         }
-        step.check({"type", "id", "from", "amount"});
+        step.check({"type", "id", "phase", "when", "from", "amount"});
         return KillReward{it->second, step.integer("amount")};
     }
     step.fail("type", "未知效果 " + type);
 }
 
+StepRule compileRule(const Object& step, const References& refs, const std::vector<Step>& previous)
+{
+    StepRule rule;
+    rule.timing = choice(step,
+                         "phase",
+                         StepTiming::Auto,
+                         {{"auto", StepTiming::Auto},
+                          {"immediate", StepTiming::Immediate},
+                          {"delayed", StepTiming::Delayed}});
+    if (!step.value.contains("when"))
+    {
+        return rule;
+    }
+    const Object when{step.field("when"), step.file, step.path + ".when"};
+    when.check({"type", "from"});
+    static_cast<void>(when.field("type"));
+    rule.condition = choice(when,
+                            "type",
+                            Condition::Always,
+                            {{"wounded", Condition::Wounded},
+                             {"shielded", Condition::Shielded},
+                             {"applied", Condition::Applied},
+                             {"damaged", Condition::Damaged},
+                             {"killed", Condition::Killed},
+                             {"targetLost", Condition::TargetLost},
+                             {"drawn", Condition::Drawn},
+                             {"restored", Condition::Restored}});
+    if (rule.condition == Condition::Wounded || rule.condition == Condition::Shielded)
+    {
+        when.check({"type"});
+        return rule;
+    }
+    const auto from = when.text("from");
+    const auto it = refs.find(from);
+    if (it == refs.end())
+    {
+        when.fail("from", "条件只能引用当前作用域内前面的步骤");
+    }
+    rule.from = it->second;
+    const auto& value = previous[rule.from];
+    const auto type = rule.condition;
+    if (type == Condition::Applied ||
+        (type == Condition::Drawn && std::holds_alternative<Draw>(value)) ||
+        (type == Condition::Restored &&
+         (std::holds_alternative<Heal>(value) || std::holds_alternative<Drain>(value))) ||
+        ((type == Condition::Damaged || type == Condition::Killed ||
+          type == Condition::TargetLost) &&
+         std::holds_alternative<Attack>(value)))
+    {
+        return rule;
+    }
+    when.fail("from", "条件与引用步骤的结果类型不匹配");
+}
+
+struct Compiler
+{
+    CardDefinition& card;
+    int waves = 0;
+    bool delayed = false;
+
+    // 每次展开复制可见名字。循环体可读取外层结果，不能把某次迭代的名字泄漏到外层。
+    void expand(const Object& owner, References refs, int depth)
+    {
+        if (depth > 3)
+        {
+            owner.fail("steps", "重复嵌套不能超过三层");
+        }
+        const auto& list = owner.array("steps", kMaxSteps);
+        for (std::size_t i = 0; i < list.size(); ++i)
+        {
+            const Object step{list[i],
+                              owner.file,
+                              owner.path + ".steps[" + std::to_string(i) + "]"};
+            if (step.text("type") == "repeat")
+            {
+                step.check({"type", "count", "steps"});
+                const int count = step.integer("count", 1, 16);
+                for (int n = 0; n < count; ++n)
+                {
+                    expand(step, refs, depth + 1);
+                }
+                continue;
+            }
+            if (card.steps.size() >= kMaxSteps)
+            {
+                step.fail("", "展开后步骤超过上限");
+            }
+            auto effect = compileStep(step, refs, card.steps);
+            const auto rule = compileRule(step, refs, card.steps);
+            if (const auto* attack = std::get_if<Attack>(&effect))
+            {
+                waves += attack->hits;
+                delayed = true;
+                if (waves > kMaxWaves)
+                {
+                    step.fail("hits", "整张牌的攻击段数超过 " + std::to_string(kMaxWaves));
+                }
+            }
+            if (rule.timing == StepTiming::Immediate && delayed)
+            {
+                step.fail("phase", "攻击和已进入延迟段的后续步骤不能标为即时");
+            }
+            delayed |= rule.timing == StepTiming::Delayed;
+            if (step.value.contains("id") &&
+                !refs.emplace(step.text("id"), card.steps.size()).second)
+            {
+                step.fail("id", "同一作用域内步骤标识重复");
+            }
+            card.steps.push_back(std::move(effect));
+            card.rules.push_back(rule);
+        }
+    }
+};
+
 NamedCard compileCard(Object card)
 {
-    card.check({"id", "name", "cost", "priority", "exhaust", "steps"});
+    card.check({"id", "name", "cost", "priority", "exhaust", "steps", "kind", "targetLoss"});
     const auto id =
         static_cast<std::uint32_t>(card.number("id", 1, std::numeric_limits<std::uint32_t>::max()));
     card.path += "(id=" + std::to_string(id) + ")";
@@ -209,28 +369,28 @@ NamedCard compileCard(Object card)
         card.fail("exhaust", "需要布尔值");
     }
     definition.exhaust = card.value.value("exhaust", false);
-    const auto& steps = card.array("steps", kMaxSteps);
-    References refs;
-    int waves = 0;
-    for (std::size_t index = 0; index < steps.size(); ++index)
+    definition.kind = choice(card,
+                             "kind",
+                             ActionKind::Card,
+                             {{"card", ActionKind::Card},
+                              {"potion", ActionKind::Potion},
+                              {"skill", ActionKind::Skill},
+                              {"relic", ActionKind::Relic}});
+    definition.targetLoss = choice(card,
+                                   "targetLoss",
+                                   TargetLoss::Refund,
+                                   {{"refund", TargetLoss::Refund},
+                                    {"consume", TargetLoss::Consume},
+                                    {"retarget", TargetLoss::Retarget}});
+    Compiler{definition}.expand(card, {}, 0);
+    // 旧文件仍编译到相同的默认表示，避免空规则与显式默认值影响摘要。
+    if (std::ranges::all_of(definition.rules,
+                            [](const auto& rule)
+                            {
+                                return rule == StepRule{};
+                            }))
     {
-        const Object step{steps[index],
-                          card.file,
-                          card.path + ".steps[" + std::to_string(index) + "]"};
-        auto effect = compileStep(step, refs, definition.steps);
-        if (const auto* attack = std::get_if<Attack>(&effect))
-        {
-            waves += attack->hits;
-            if (waves > kMaxWaves)
-            {
-                step.fail("hits", "整张牌的攻击段数超过 " + std::to_string(kMaxWaves));
-            }
-        }
-        if (step.value.contains("id") && !refs.emplace(step.text("id"), index).second)
-        {
-            step.fail("id", "同一张牌内步骤标识重复");
-        }
-        definition.steps.push_back(std::move(effect));
+        definition.rules.clear();
     }
     return {std::move(definition), card.text("name")};
 }

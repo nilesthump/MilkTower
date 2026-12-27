@@ -36,7 +36,8 @@ protected:
         const auto error = loader.reload(root / "cards");
         ASSERT_FALSE(error) << error->message;
         const auto catalog = loader.current();
-        const auto loaded = game::loadTower(root / "tower.json", *catalog);
+        const auto loaded =
+            game::loadTower(root.parent_path() / "tests/lan/TowerV1.json", *catalog);
         ASSERT_TRUE(std::holds_alternative<application::RunSetup>(loaded))
             << std::get<std::string>(loaded);
         mSetup = std::get<application::RunSetup>(loaded);
@@ -632,7 +633,7 @@ void playFromWheel(Game& game)
 }
 
 // 从地图选路至通关只依靠界面公开的操作，不直接向 Run 提交命令。
-TEST_F(GameScreen, WinsShippedTowerWithOnlyVisibleControls)
+TEST_F(GameScreen, WinsLegacyFourFloorTowerWithOnlyVisibleControls)
 {
     Game game(mSetup, mNames);
     tap(game, Action::ChooseHero, 3);
@@ -647,7 +648,7 @@ TEST_F(GameScreen, WinsShippedTowerWithOnlyVisibleControls)
         }
         if (state.phase == RunPhase::Map)
         {
-            tap(game, Action::Route, state.choices.at(0));
+            tap(game, Action::Route, state.choices.at(0).value);
         }
         else if (state.phase == RunPhase::Reward)
         {
@@ -677,6 +678,125 @@ TEST_F(GameScreen, WinsShippedTowerWithOnlyVisibleControls)
     EXPECT_TRUE(has(game, Action::ChooseHero));
     tap(game, Action::Route, 11);
     EXPECT_TRUE(hasSprite(game, "chicken"));
+}
+TEST_F(GameScreen, GeneratedMapProjectsOpenRoutesAndShowsTheChosenBattle)
+{
+    const std::filesystem::path root{MILK_CONTENT_DIR};
+    content::CatalogLoader loader;
+    ASSERT_FALSE(loader.reload(root / "cards"));
+    const auto loaded = game::loadTower(root / "tower.json", *loader.current());
+    ASSERT_TRUE(std::holds_alternative<application::RunSetup>(loaded));
+    Game game(std::get<application::RunSetup>(loaded), mNames);
+    EXPECT_EQ(game.run().nodes().size(), 9U);
+    EXPECT_EQ(std::ranges::count(game.screen().buttons, Action::Route, &Button::action), 2);
+    tap(game, Action::Route, 12);
+    ASSERT_EQ(game.run().state().phase, RunPhase::Battle);
+    ASSERT_EQ(game.run().battleState()->enemies.size(), 1U);
+    EXPECT_TRUE(game.run().findNode(12)->revealed);
+    EXPECT_FALSE(game.run().findNode(22)->revealed);
+}
+TEST_F(GameScreen, GeneratedRouteOffersAnIndependentShopAndAStoryBallot)
+{
+    const std::filesystem::path root{MILK_CONTENT_DIR};
+    content::CatalogLoader loader;
+    ASSERT_FALSE(loader.reload(root / "cards"));
+    auto setup =
+        std::get<application::RunSetup>(game::loadTower(root / "tower.json", *loader.current()));
+    setup.deck.assign(5, DefinitionId{2});
+    setup.energy = 5;
+    Game game(setup, mNames);
+    tap(game, Action::Route, 12);
+    for (int i = 0; i < 4; ++i)
+    {
+        ASSERT_EQ(game.run().state().phase, RunPhase::Battle);
+        tap(game, Action::Select, focusedCard(game).id);
+        tap(game, Action::Target);
+    }
+    ASSERT_EQ(game.run().state().phase, RunPhase::Reward);
+    tap(game, Action::Skip);
+    tap(game, Action::Route, 22);
+    ASSERT_EQ(game.run().state().phase, RunPhase::Shop);
+    EXPECT_FALSE(has(game, Action::ConfirmOption));
+    tap(game, Action::Choose, 2);
+    EXPECT_EQ(game.run().state().gold, 20);
+    tap(game, Action::ConfirmOption);
+    EXPECT_EQ(game.run().state().gold, 8);
+    EXPECT_EQ(game.run().state().deck.back().definition, DefinitionId{102});
+    tap(game, Action::Route, 32);
+    ASSERT_EQ(game.run().state().phase, RunPhase::Story);
+    EXPECT_EQ(game.run().findNode(32)->options.size(), 2U);
+    tap(game, Action::Choose, 2);
+    tap(game, Action::ConfirmOption);
+    EXPECT_EQ(game.run().state().phase, RunPhase::Map);
+    EXPECT_EQ(game.run().state().gold, 16);
+    EXPECT_EQ(game.run().state().deck.back().definition, DefinitionId{103});
+}
+
+TEST_F(GameScreen, PaidRefreshAndStoryContinuationUseVisibleControls)
+{
+    const std::filesystem::path root{MILK_CONTENT_DIR};
+    content::CatalogLoader loader;
+    ASSERT_FALSE(loader.reload(root / "cards"));
+    auto setup =
+        std::get<application::RunSetup>(game::loadTower(root / "tower.json", *loader.current()));
+    setup.deck.assign(5, DefinitionId{2});
+    setup.energy = 5;
+    Game game(setup, mNames);
+    tap(game, Action::Route, 12);
+    for (int i = 0; i < 4; ++i)
+    {
+        tap(game, Action::Select, focusedCard(game).id);
+        tap(game, Action::Target);
+    }
+    tap(game, Action::Skip);
+    tap(game, Action::Route, 22);
+    tap(game, Action::Choose, 2);
+    ASSERT_TRUE(has(game, Action::ConfirmOption));
+    tap(game, Action::Refresh);
+    EXPECT_FALSE(has(game, Action::ConfirmOption));
+    EXPECT_EQ(game.run().state().gold, 18);
+    tap(game, Action::Refresh);
+    EXPECT_FALSE(has(game, Action::Refresh));
+    EXPECT_EQ(game.run().state().gold, 16);
+    tap(game, Action::Choose, 0);
+    tap(game, Action::ConfirmOption);
+    tap(game, Action::Route, 32);
+    tap(game, Action::Choose, 1);
+    tap(game, Action::ConfirmOption);
+    ASSERT_EQ(game.run().state().phase, RunPhase::Story);
+    EXPECT_FALSE(has(game, Action::ConfirmOption));
+    EXPECT_EQ(game.run().findNode(32)->storyStep, 10U);
+    tap(game, Action::Choose, 11);
+    tap(game, Action::ConfirmOption);
+    EXPECT_EQ(game.run().state().phase, RunPhase::Map);
+    EXPECT_EQ(game.run().state().gold, 18);
+    EXPECT_EQ(game.run().state().path.size(), 3U);
+}
+
+TEST_F(GameScreen, SoloParticipantCanControlAllFiveCharactersAndVoteOnce)
+{
+    const std::filesystem::path root{MILK_CONTENT_DIR};
+    content::CatalogLoader loader;
+    ASSERT_FALSE(loader.reload(root / "cards"));
+    auto setup =
+        std::get<application::RunSetup>(game::loadTower(root / "tower.json", *loader.current()));
+    setup.deck.assign(5, DefinitionId{2});
+    Game game(setup, mNames);
+    for (std::size_t size = 2; size <= 5; ++size)
+    {
+        tap(game, Action::TeamSize);
+        ASSERT_EQ(game.run().seats(), size);
+    }
+    tap(game, Action::Route, 11);
+    ASSERT_EQ(game.run().state().phase, RunPhase::Battle);
+    tap(game, Action::SwitchSeat, 4);
+    tap(game, Action::Select, focusedCard(game).id);
+    tap(game, Action::Target, 1);
+    const auto& pending = game.run().battleState()->pending;
+    ASSERT_EQ(pending.size(), 1U);
+    EXPECT_EQ(pending.front().source, battle::CharacterId{5});
+    tap(game, Action::SwitchSeat, 0);
+    EXPECT_TRUE(has(game, Action::Select));
 }
 } // namespace
 } // namespace milk::viewmodel

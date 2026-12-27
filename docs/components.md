@@ -1,6 +1,6 @@
 # 模块及依赖方向
 
-首版联机由 MilkPorts 隔离对等连接和操作意图，MilkProtocol 读写线格式，MilkNetwork 适配 Asio，MilkApplication 的 Room 校验提交，MilkViewModel 驱动房间界面。
+MilkPorts 隔离连接、操作意图与存储。MilkNetwork 的独立线程负责 Asio 收发，MilkApplication 的 Room 校验提交，MilkPersistence 在独立队列写入完整快照。MilkViewModel 交接命令和界面状态。
 
 [总体架构](architecture.md) · [目标依赖清单](contracts/modules.json) · [命令与执行契约](contracts/session.md) · [工程规划](development/build.md)
 
@@ -21,7 +21,9 @@
 | MilkPersistence | 存档组装、SQLite 事务、迁移及副本保存 | 接收不可变快照，按检查点身份回报结果 |
 | MilkSaveSchema | 存档 Protobuf 定义及生成物 | 限持久化适配器内使用。通过应用端口传递副本载荷，网络层不解析存档字段 |
 | MilkViewModel | 投影、选择与焦点等交互状态、输入许可 | 纯 C++20。可引用公开值类型，通过应用入口请求变更 |
+| MilkClientPlan | 可独立测试的表现与资源声明 | 读取客户端 JSON 和界面投影，不依赖 Axmol |
 | MilkPresentation | Axmol 场景栈、组件、输入、动画、资源与上传 | 只经 ViewModel 访问游戏，不调用战斗或数据库 |
+| MilkTowerSetup | 地图及规则包装配 | 向客户端和测试提供相同的内容装配入口 |
 | MilkTower | 双端平台入口和 Bootstrap | 构造具体服务、装配依赖，退出时按依赖关系释放 |
 | MilkHeadless | 无图形驱动、场景复现与测试装配 | 无 Axmol。最小运行仅需领域和规则输入，按测试需要接入其他模块 |
 
@@ -31,7 +33,7 @@
 
 ![领域内部主要依赖以及共享规则层](models/rendered/core.svg)
 
-[内核依赖图源](models/core.mmd)。图中合并了事件与奖励，省略多数对基础值类型的依赖。它们先留在同一构建目标内，以内部目录区分。
+[内核依赖图源](models/core.mmd)。图中合并了事件与奖励，省略多数对基础值类型的依赖。战斗直接使用确定性随机流处理牌序和目标抽取。它们先留在同一构建目标内，以内部目录区分。
 
 | 子系统 | 接受 | 产生 | 不得依赖 |
 | --- | --- | --- | --- |
@@ -49,5 +51,17 @@
 - `allow` 是工程内允许直接依赖的目标，`libraries` 是可直接使用的第三方依赖。未列出的边默认不开放。C++ 标准库和平台启动工具链不在三方包清单内。
 - `publicValuesOnly` 把部分边限制到公开的值类型或只读契约。相对路径、传递包含、对内部类型做前置声明均不得用于绕过限制。
 - 每个普通模块公开 `include/milk/{module}/`，内部实现位于自身 `src/`。纯接口、生成目标、启动入口按各自职责设置可见性。
-- 后续检查应分别提取 CMake 目标边与源码 include 边。对越界路径、环路或未识别的依赖给出文件、边和调用位置。对值类型访问再核对头文件范围与使用语义。
-- `kind` 标识目标设计。仓库有真实的构建和编译信息后，实际依赖图另存并对照。当前已建目标与核对结果见[最新证据](evidence.md)。
+- `sources` 允许按目录或精确文件标明归属。最长匹配优先，用于分离共享目录的 MilkClientPlan 与 MilkPresentation、MilkTowerSetup 与 MilkTower。特殊公共头由 `publicHeaders` 显式列出。
+- `librariesByTarget` 和 `librariesByInclude` 识别项目依赖包装名和三方头文件。`MilkCore.sections` 指定核心公开头所属子系统，内部实现按 src 下的目录归属。
+
+## 如何复核实测图
+
+[统一入口](development/build.md)的 `check` 子命令写出 `report.txt` 和 `report.json`，后者保留每条观测的文件、行号和来源。以当次 JSON 中的 `graphs` 为准，避免误读其他配置上次留下的图。
+
+| 文件 | 来源和限制 |
+| --- | --- |
+| `target.mmd`、`core-target.mmd` | 由目标设计清单生成，表示允许关系 |
+| `source.mmd`、`core-source.mmd` | 来自仓库自主源码的直接 include 和 CMake 声明。扫描覆盖平台条件分支，不包含第三方代码、协议生成物和测试替身 |
+| `configured-<配置>.mmd` | 指定构建目录时读取 CMake File API 的 codemodel-v2。该图表示配置实际生成的构建顺序，可包含传递依赖，也可能省略纯接口目标。检查器按照目标清单的可达范围复核这些边。没有该证据时不生成此图 |
+
+审查工具报告未识别的构建依赖、跨模块私有路径、未授权边、核心子系统越界和依赖环。CMake 源码扫描按字面声明提取，不能展开任意函数、变量或生成器表达式。值类型约束另列头文件引用供人工复核。目标构建成功、头文件独立编译、协议和通信语义仍需分别验证。

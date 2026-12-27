@@ -2,6 +2,8 @@
 
 [模块依赖](../components.md) · [网络映射](protocol.md) · [内容与规则](content.md)
 
+[输入与帧交接](../../modules/viewmodel/src/Client.cpp) → [命令处理](../../modules/viewmodel/src/Session.cpp) → [房间裁决](../../modules/application/src/Room.cpp) → [客机批次合并](../../modules/application/src/Replica.cpp)与[稳定点保存](../../modules/application/src/Progress.cpp)。单机省略传输和客机合并。协议与存档分别维护自己的结构版本。
+
 ## 公共词汇
 
 | 对象 | 生产者 → 消费者 | 不变量 |

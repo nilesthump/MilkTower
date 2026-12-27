@@ -7,7 +7,7 @@ namespace milk::network
 {
 namespace
 {
-constexpr std::uint32_t kVersion = 1;
+constexpr std::uint32_t kVersion = 2;
 std::string pack(const ports::Packet& p)
 {
     return protocol::encode({kVersion,
@@ -20,12 +20,18 @@ std::string pack(const ports::Packet& p)
                              p.seat,
                              static_cast<std::uint32_t>(p.intent.choice),
                              p.intent.object,
-                             p.intent.target});
+                             p.intent.target,
+                             p.epoch,
+                             p.resource,
+                             p.actor,
+                             p.flags},
+                            p.payload);
 }
 
 std::optional<ports::Packet> unpack(std::string_view bytes)
 {
-    const auto fields = protocol::decode(bytes);
+    std::string payload;
+    const auto fields = protocol::decode(bytes, payload);
     if (!fields)
     {
         return {};
@@ -40,9 +46,13 @@ std::optional<ports::Packet> unpack(std::string_view bytes)
                  seat,
                  choice,
                  object,
-                 target] = *fields;
-    if (version != kVersion || kind > static_cast<unsigned>(ports::Message::Incompatible) ||
-        seat > 1 || choice > static_cast<unsigned>(ports::Choice::Skip))
+                 target,
+                 epoch,
+                 resource,
+                 actor,
+                 flags] = *fields;
+    if (version != kVersion || kind > static_cast<unsigned>(ports::Message::Fragment) || seat > 1 ||
+        choice > static_cast<unsigned>(ports::Choice::Refresh))
     {
         return {};
     }
@@ -55,12 +65,17 @@ std::optional<ports::Packet> unpack(std::string_view bytes)
                          static_cast<std::uint32_t>(seat),
                          {static_cast<ports::Choice>(choice),
                           static_cast<std::uint32_t>(object),
-                          static_cast<std::uint32_t>(target)}};
+                          static_cast<std::uint32_t>(target)},
+                         epoch,
+                         resource,
+                         static_cast<unsigned>(actor),
+                         static_cast<unsigned>(flags),
+                         payload};
 }
 } // namespace
 
 ports::Channel makeChannel()
 {
-    return {makeLink(), pack, unpack};
+    return {makeThreadedLink(), pack, unpack};
 }
 } // namespace milk::network

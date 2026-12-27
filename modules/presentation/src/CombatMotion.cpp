@@ -1,5 +1,8 @@
 #include "CombatMotion.hpp"
 #include "CombatEffects.hpp"
+#if defined(MILK_PLAY_AUDIO)
+#include "audio/AudioEngine.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -12,7 +15,6 @@ namespace
 {
 using ax::Vec2;
 using viewmodel::ActorPart;
-constexpr float kFallTime = .75f;
 
 float ratio(float t)
 {
@@ -32,6 +34,13 @@ bool restores(const viewmodel::Beat& beat)
 
 void CombatMotion::reset()
 {
+#if defined(MILK_PLAY_AUDIO)
+    for (auto id : mSounds)
+    {
+        ax::AudioEngine::stop(id);
+    }
+    mSounds.clear();
+#endif
     mActors.clear();
     mNumbers.clear();
     mCues.clear();
@@ -50,6 +59,7 @@ void CombatMotion::track(const viewmodel::Item& item, ax::Node* node)
     switch (item.part)
     {
         case ActorPart::Body:
+            actor.compact = item.rect.h < 140;
             actor.puppet.bind(*static_cast<ax::Sprite*>(node), item.value);
             break;
         case ActorPart::Shadow:
@@ -70,7 +80,9 @@ void CombatMotion::track(const viewmodel::Item& item, ax::Node* node)
     }
 }
 
-void CombatMotion::start(ax::Scene& scene, std::vector<viewmodel::Beat> beats)
+void CombatMotion::start(ax::Node& layer,
+                         std::vector<viewmodel::Beat> beats,
+                         const ClientPlan& plan)
 {
     // 缺失精灵时直接使用最终投影，不能把会话卡在旧场景。
     if (std::ranges::any_of(mActors,
@@ -82,8 +94,10 @@ void CombatMotion::start(ax::Scene& scene, std::vector<viewmodel::Beat> beats)
         mActors.clear();
         return;
     }
-    float start = 0;
-    int strike = 0;
+    mFont = plan.font;
+    mAudio = plan.audio;
+    mFallTime = plan.timing.fall;
+    const auto timeline = sequence(beats, plan.timing);
     for (auto& beat : beats)
     {
         if (!mActors.contains(beat.source) ||
@@ -96,28 +110,14 @@ void CombatMotion::start(ax::Scene& scene, std::vector<viewmodel::Beat> beats)
             mCues.clear();
             return;
         }
-        const bool cast = beat.impacts.empty() || restores(beat);
-        const bool lethal = std::ranges::any_of(beat.impacts, &viewmodel::Impact::died);
-        // 连击不必等上一段飘字消失。死亡有独立收尾，切场景前必须保留旧战位。
-        const bool chain =
-            !cast && !mCues.empty() && mCues.back().beat.source == beat.source &&
-            !mCues.back().beat.impacts.empty() && !restores(mCues.back().beat) &&
-            !std::ranges::any_of(mCues.back().beat.impacts, &viewmodel::Impact::died);
-        strike = chain ? strike + 1 : 0;
-        if (chain)
-        {
-            start = mCues.back().hit + .025f;
-        }
-        const float launch = start + (chain ? .105f : .25f);
-        const float hit = cast ? start + .24f : launch + (chain ? .18f : .27f);
-        mCues.push_back({std::move(beat), start, launch, hit, strike});
-        start = hit + (lethal ? kFallTime + .16f : .51f);
+        const auto& stage = timeline[mCues.size()];
+        mCues.push_back({std::move(beat), stage.start, stage.launch, stage.hit, stage.strike});
     }
-    mDuration = start;
+    mDuration = timeline.empty() ? 0 : timeline.back().finish;
     if (playing())
     {
         mInk = ax::DrawNode::create();
-        scene.addChild(mInk, 400);
+        layer.addChild(mInk, 400);
     }
     refreshActors();
 }
@@ -129,7 +129,8 @@ bool CombatMotion::playing() const
 
 void CombatMotion::number(int id, const std::string& text, int strike, bool guarded)
 {
-    auto* value = ax::Label::createWithTTF(text, "fonts/Tower.otf", guarded ? 26 : 38);
+    const bool compact = mActors.at(id).compact;
+    auto* value = ax::Label::createWithTTF(text, mFont, compact ? 23 : (guarded ? 26 : 38));
     if (!value)
     {
         return;
@@ -138,13 +139,27 @@ void CombatMotion::number(int id, const std::string& text, int strike, bool guar
     value->setColor(guarded ? ax::Color3B(132, 255, 240) : ax::Color3B(255, 237, 137));
     mInk->addChild(value);
     const auto where = mActors.at(id).puppet.center();
-    const float side = id == 0 || id == 3 || where.x > 1000 ? 1 : -1;
-    mNumbers.push_back({value, where + Vec2(side * (87.f + strike % 2 * 40), 45), mTime});
+    const float side = id == 0 || id >= 3 || where.x > 1000 ? 1 : -1;
+    const float offset = compact ? 47.f + strike % 2 * 18 : 87.f + strike % 2 * 40;
+    mNumbers.push_back({value, where + Vec2(side * offset, compact ? 15 : 45), mTime});
 }
 
 void CombatMotion::apply(const Cue& cue)
 {
     const auto& beat = cue.beat;
+#if defined(MILK_PLAY_AUDIO)
+    const bool fall = std::ranges::any_of(beat.impacts, &viewmodel::Impact::died);
+    const auto key = fall ? "fall" : (beat.impacts.empty() ? "cast" : "strike");
+    const auto sound = mAudio.find(key);
+    if (sound != mAudio.end() && ax::FileUtils::getInstance()->isFileExist(sound->second))
+    {
+        const auto id = ax::AudioEngine::play2d(sound->second);
+        if (id != ax::AudioEngine::INVALID_AUDIO_ID)
+        {
+            mSounds.push_back(id);
+        }
+    }
+#endif
     for (const auto& hit : beat.impacts)
     {
         auto& target = mActors.at(hit.target);
@@ -218,9 +233,10 @@ void CombatMotion::sample(Cue& cue)
         pose.arc = std::max(pose.arc, pulse(launch + ready * .40f, ready * .40f + .41f));
     }
     const auto& body = source.puppet;
+    const float reach = source.compact ? 86.f : 155.f;
     const auto from =
-        body.center() + Vec2((cue.beat.source == 0 || cue.beat.source == 3) ? 155 : -141,
-                             body.name() == "bat" ? -10 : 31);
+        body.center() + Vec2((cue.beat.source == 0 || cue.beat.source >= 3) ? reach : -141,
+                             body.name() == "bat" ? -10 : (source.compact ? 15 : 31));
     for (const auto& hit : cue.beat.impacts)
     {
         auto& target = mActors.at(hit.target);
@@ -247,10 +263,10 @@ void CombatMotion::sample(Cue& cue)
             pose.recoil = std::max(pose.recoil, pulse(after + .035f, .35f) * (guard ? .37f : 1.f));
             drawImpact(*mInk, center, after / .42f, guard, cue.strike);
         }
-        if (hit.died && after >= .1f && after <= kFallTime + .1f + .14f)
+        if (hit.died && after >= .1f && after <= mFallTime + .1f + .14f)
         {
-            pose.fall = ratio((after - .1f) / kFallTime);
-            drawFall(*mInk, target.puppet.foot(), pose.fall, hit.target == 0 || hit.target == 3);
+            pose.fall = ratio((after - .1f) / mFallTime);
+            drawFall(*mInk, target.puppet.foot(), pose.fall, hit.target == 0 || hit.target >= 3);
             if (pose.fall >= .95f)
             {
                 target.visible = false;
@@ -287,7 +303,7 @@ void CombatMotion::refreshActors()
         {
             actor.meter->setVisible(actor.visible);
         }
-        if (actor.hp && id != 0)
+        if (actor.hp && (id != 0 || actor.hp->getPositionY() < 650))
         {
             actor.hp->setVisible(actor.visible);
         }

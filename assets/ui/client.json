@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "version": "terrace-1",
+  "platforms": {
+    "desktop": { "inset": 0, "dialogInset": 0, "snapTolerance": 0.08, "swipe": 18, "budgetMiB": 96 },
+    "android": { "inset": 4, "dialogInset": 8, "snapTolerance": 0.06, "swipe": 22, "budgetMiB": 40 }
+  },
+  "playback": {
+    "windup": 0.25, "flight": 0.27, "cast": 0.24,
+    "chainGap": 0.025, "chainWindup": 0.105, "chainFlight": 0.18,
+    "recovery": 0.51, "fall": 0.75, "fast": 2.0
+  },
+  "controls": [
+    { "action": "speed", "rect": [16, 630, 174, 59], "label": "加速" },
+    { "action": "skip", "rect": [1090, 630, 174, 59], "label": "跳过 >>" }
+  ],
+  "font": "fonts/Tower.otf",
+  "captions": {},
+  "audio": {},
+  "pictures": {
+    "arena": { "file": "art/Terrace.png", "scope": "encounter" },
+    "tower": { "file": "art/Valley.png", "scope": "chapter" },
+    "frog": { "file": "art/heroes/frog.png", "scope": "run", "flip": true },
+    "mouse": { "file": "art/heroes/mouse.png", "scope": "run", "flip": true },
+    "egg": { "file": "art/heroes/egg.png", "scope": "run" },
+    "chicken": { "file": "art/heroes/chicken.png", "scope": "run" },
+    "dog": { "file": "art/heroes/dog.png", "scope": "run" },
+    "cap": { "file": "art/Atlas.png", "scope": "encounter", "rect": [382, 56, 316, 294] },
+    "bat": { "file": "art/Atlas.png", "scope": "encounter", "rect": [706, 81, 376, 250] },
+    "king": { "file": "art/Atlas.png", "scope": "encounter", "rect": [1062, 8, 384, 352] },
+    "heart": { "file": "art/Atlas.png", "scope": "process", "rect": [63, 432, 254, 227] },
+    "sword": { "file": "art/Atlas.png", "scope": "effect", "rect": [379, 382, 309, 309] },
+    "needles": { "file": "art/Atlas.png", "scope": "effect", "rect": [737, 391, 290, 280] },
+    "wave": { "file": "art/Atlas.png", "scope": "effect", "rect": [1075, 388, 332, 296] },
+    "star": { "file": "art/Atlas.png", "scope": "effect", "rect": [25, 728, 337, 289] },
+    "shield": { "file": "art/Atlas.png", "scope": "effect", "rect": [395, 721, 276, 312] },
+    "leaf": { "file": "art/Atlas.png", "scope": "effect", "rect": [747, 764, 280, 270] },
+    "fire": { "file": "art/Atlas.png", "scope": "effect", "rect": [1094, 717, 303, 315] }
+  }
+}

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Puppet.hpp"
+#include "milk/presentation/ClientPlan.hpp"
 #include "milk/viewmodel/Game.hpp"
 
 #include <map>
@@ -14,7 +15,7 @@ class CombatMotion
 public:
     void reset();
     void track(const viewmodel::Item& item, ax::Node* node);
-    void start(ax::Scene& scene, std::vector<viewmodel::Beat> beats);
+    void start(ax::Node& layer, std::vector<viewmodel::Beat> beats, const ClientPlan& plan);
     [[nodiscard]] bool playing() const;
     /// 播完时返回 true，调用方一次性替换为最新画面。
     [[nodiscard]] bool update(float dt);
@@ -29,6 +30,7 @@ private:
         ax::Label* hp = nullptr;
         ax::Node* meter = nullptr;
         float fullWidth = 0;
+        bool compact = false;
         bool visible = true;
     };
 
@@ -58,6 +60,10 @@ private:
     std::vector<Cue> mCues;
     std::vector<Popup> mNumbers;
     ax::DrawNode* mInk = nullptr;
+    std::string mFont;
+    std::map<std::string, std::string> mAudio;
+    std::vector<int> mSounds;
+    float mFallTime = .75f;
     float mClock = 0;
     float mTime = 0;
     float mDuration = 0;

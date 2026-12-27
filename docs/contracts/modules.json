@@ -3,10 +3,34 @@
   "kind": "target-design",
   "public": "include/milk/{module}/",
   "private": "src/",
+  "librariesByTarget": {
+    "MilkAsio": "Asio",
+    "MilkSqlite": "SQLite",
+    "nlohmann_json::nlohmann_json": "nlohmann/json",
+    "${_AX_CORE_LIB}": "Axmol"
+  },
+  "librariesByInclude": {
+    "asio/": "Asio",
+    "sqlite3.h": "SQLite",
+    "pb.h": "Protobuf",
+    "pb_encode.h": "Protobuf",
+    "pb_decode.h": "Protobuf",
+    "nlohmann/": "nlohmann/json",
+    "axmol.h": "Axmol",
+    "audio/": "Axmol",
+    "base/": "Axmol",
+    "math/": "Axmol",
+    "2d/": "Axmol"
+  },
   "targets": {
     "MilkCore": {
       "layer": "domain",
       "module": "core",
+      "sections": {
+        "include/milk/core/Battle.hpp": "Battle",
+        "include/milk/core/BattleTypes.hpp": "DomainModel",
+        "include/milk/core/Random.hpp": "Random"
+      },
       "allow": [],
       "libraries": [],
       "internal": {
@@ -15,7 +39,7 @@
         "Map": ["Random", "DomainModel"],
         "Reward": ["Effect", "DomainModel"],
         "Story": ["Effect", "DomainModel"],
-        "Battle": ["Effect", "EnemyAI", "Rules", "DomainModel"],
+        "Battle": ["Effect", "EnemyAI", "Rules", "Random", "DomainModel"],
         "EnemyAI": ["Rules", "DomainModel"],
         "Effect": ["Rules", "DomainModel"],
         "Rules": ["DomainModel", "Random"],
@@ -43,10 +67,20 @@
       "publicValuesOnly": ["MilkPorts", "MilkCore"],
       "libraries": []
     },
+    "MilkClientPlan": {
+      "layer": "presentation",
+      "module": "presentation",
+      "sources": [
+        "modules/presentation/include/milk/presentation/ClientPlan.hpp",
+        "modules/presentation/src/ClientPlan.cpp"
+      ],
+      "allow": ["MilkViewModel"],
+      "libraries": ["nlohmann/json"]
+    },
     "MilkPresentation": {
       "layer": "presentation",
       "module": "presentation",
-      "allow": ["MilkViewModel"],
+      "allow": ["MilkViewModel", "MilkClientPlan"],
       "libraries": ["Axmol"]
     },
     "MilkNetwork": {
@@ -58,7 +92,7 @@
     },
     "MilkPersistence": {
       "layer": "infrastructure",
-      "module": "persistence",
+      "module": "storage",
       "allow": ["MilkPorts", "MilkCore", "MilkSaveSchema"],
       "publicValuesOnly": ["MilkCore"],
       "libraries": ["SQLite", "Protobuf"]
@@ -78,18 +112,30 @@
     "MilkSaveSchema": {
       "layer": "schema",
       "module": "saveschema",
+      "sources": ["modules/storage/schema/", "modules/storage/generated/"],
+      "publicHeaders": ["modules/storage/generated/Checkpoint.pb.h"],
       "allow": [],
       "libraries": ["Protobuf"]
+    },
+    "MilkTowerSetup": {
+      "layer": "bootstrap",
+      "module": "game",
+      "sources": ["apps/game/"],
+      "publicHeaders": ["apps/game/TowerFile.hpp", "apps/game/Package.hpp"],
+      "allow": ["MilkApplication", "MilkContent", "MilkCore", "MilkPorts"],
+      "libraries": ["nlohmann/json"]
     },
     "MilkTower": {
       "layer": "bootstrap",
       "module": "game",
-      "allow": ["MilkCore", "MilkPorts", "MilkApplication", "MilkViewModel", "MilkPresentation", "MilkNetwork", "MilkPersistence", "MilkContent"],
+      "sources": ["apps/game/Main.cpp", "apps/game/CompatibilityArt.cpp", "apps/game/CompatibilityArt.hpp"],
+      "allow": ["MilkTowerSetup", "MilkCore", "MilkPorts", "MilkApplication", "MilkViewModel", "MilkPresentation", "MilkNetwork", "MilkPersistence", "MilkContent"],
       "libraries": ["Axmol"]
     },
     "MilkHeadless": {
       "layer": "bootstrap",
       "module": "headless",
+      "sources": ["apps/headless/"],
       "allow": ["MilkCore", "MilkPorts", "MilkApplication", "MilkContent", "MilkNetwork", "MilkPersistence"],
       "libraries": []
     }

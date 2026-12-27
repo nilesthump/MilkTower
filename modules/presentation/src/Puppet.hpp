@@ -52,5 +52,6 @@ private:
     std::array<ax::Sprite*, static_cast<int>(Joint::Count)> mParts{};
     ax::Vec2 mBase;
     float mScale = 1;
+    float mMotionScale = 1;
 };
 } // namespace milk::presentation

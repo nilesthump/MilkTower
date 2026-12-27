@@ -17,19 +17,25 @@ namespace milk::random
     return value ^ (value >> 31);
 }
 
-/// 反向 Fisher-Yates，拒绝不够凑齐一个区间的余数段。避免平台标准库的采样差异。
+/// 从非空候选中等概率选一个下标。拒绝不够凑齐一个区间的余数段。
+[[nodiscard]] constexpr std::size_t index(std::size_t count, std::uint64_t& state)
+{
+    const std::uint64_t threshold = (std::uint64_t{0} - count) % count;
+    auto value = next(state);
+    while (value < threshold)
+    {
+        value = next(state);
+    }
+    return static_cast<std::size_t>(value % count);
+}
+
+/// 反向 Fisher-Yates，与选取目标使用同一采样算法、不同随机流。
 template <typename T>
 void shuffle(std::vector<T>& items, std::uint64_t& state)
 {
     for (std::size_t count = items.size(); count > 1; --count)
     {
-        const std::uint64_t threshold = (std::uint64_t{0} - count) % count;
-        auto value = next(state);
-        while (value < threshold)
-        {
-            value = next(state);
-        }
-        std::swap(items[count - 1], items[static_cast<std::size_t>(value % count)]);
+        std::swap(items[count - 1], items[index(count, state)]);
     }
 }
 } // namespace milk::random

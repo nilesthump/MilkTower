@@ -19,7 +19,14 @@ enum class Message : std::uint32_t
     Request,
     Commit,
     Reject,
-    Incompatible
+    Incompatible,
+    Baseline,
+    Resync,
+    Stored,
+    Release,
+    Rules,
+    Installed,
+    Fragment
 };
 
 enum class Choice : std::uint32_t
@@ -32,7 +39,17 @@ enum class Choice : std::uint32_t
     Undo,
     Confirm,
     Take,
-    Skip
+    Skip,
+    Choose,
+    ConfirmOption,
+    UndoOption,
+    Timeout,
+    EndAll,
+    Assign,
+    GiveGold,
+    Deposit,
+    Withdraw,
+    Refresh
 };
 
 struct Intent
@@ -53,6 +70,11 @@ struct Packet
     std::uint64_t checksum = 0;
     std::uint32_t seat = 0;
     Intent intent{};
+    std::uint64_t epoch = 0;
+    std::uint64_t resource = 0;
+    std::uint32_t actor = 0;
+    std::uint32_t flags = 0;
+    std::string payload{};
     bool operator==(const Packet&) const = default;
 };
 

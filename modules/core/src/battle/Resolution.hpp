@@ -23,7 +23,8 @@ struct Resolution
                                   CharacterId source,
                                   std::optional<EnemyId> target,
                                   const Attack& attack,
-                                  StepResult& result);
+                                  StepResult& result,
+                                  TargetLoss targetLoss);
 
 [[nodiscard]] Error
 resolveEnemyAttack(Resolution& context, EnemyId source, CharacterId target, int amount);

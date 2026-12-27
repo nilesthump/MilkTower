@@ -11,8 +11,11 @@ skinparam ranksep 32
 top to bottom direction
 package "表现" #F0F5FF {
     [MilkPresentation] as UI
+    [MilkClientPlan] as PLAN
     [MilkViewModel] as VM
     UI --> VM
+    UI --> PLAN
+    PLAN --> VM
 }
 package "应用" #E7F6EF {
     [MilkApplication] as APP

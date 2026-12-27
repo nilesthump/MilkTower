@@ -1,6 +1,7 @@
 #include "battle/Actions.hpp"
 
 #include "battle/Resolution.hpp"
+#include "effect/Fighter.hpp"
 #include "milk/core/BattleTypes.hpp"
 #include "milk/core/Random.hpp"
 #include "rules/Validation.hpp"
@@ -39,24 +40,6 @@ void drawCards(Character& actor, int count)
 
 namespace
 {
-Error increase(int& value, int amount)
-{
-    if (amount > std::numeric_limits<int>::max() - value)
-    {
-        return Error::Overflow;
-    }
-    value += amount;
-    return Error::None;
-}
-
-int restore(Fighter& body, std::int64_t amount)
-{
-    const int restored =
-        static_cast<int>(std::min<std::int64_t>(body.maxHealth - body.health, amount));
-    body.health += restored;
-    return restored;
-}
-
 Error gainEnergy(BattleState& state, Character& actor, GainEnergy gain)
 {
     if (!gain.isTeam)
@@ -80,10 +63,11 @@ struct ExecuteStep
     Character& actor;
     const PendingAction& action;
     StepResult& result;
+    TargetLoss targetLoss;
 
     Error operator()(const Attack& attack) const
     {
-        return resolveAttack(context, actor.id, action.target, attack, result);
+        return resolveAttack(context, actor.id, action.target, attack, result, targetLoss);
     }
     Error operator()(Draw draw) const
     {
@@ -97,12 +81,12 @@ struct ExecuteStep
     }
     Error operator()(Heal heal) const
     {
-        result.healthRestored = restore(actor.body, heal.amount);
+        result.healthRestored = applyHeal(actor.body, heal.amount);
         return Error::None;
     }
     Error operator()(Shield shield) const
     {
-        return increase(actor.body.shields, shield.count);
+        return applyShield(actor.body, shield);
     }
     Error operator()(GainEnergy gain) const
     {
@@ -117,7 +101,7 @@ struct ExecuteStep
         }
         else
         {
-            result.healthRestored = restore(actor.body, loss);
+            result.healthRestored = applyHeal(actor.body, loss);
         }
         return Error::None;
     }
@@ -132,6 +116,30 @@ struct ExecuteStep
     }
 };
 
+bool conditionMet(const StepRule& rule, const PendingAction& action, const Fighter& body)
+{
+    switch (rule.condition)
+    {
+        case Condition::Always:
+        case Condition::Wounded:
+        case Condition::Shielded:
+            return fighterCondition(rule.condition, body);
+        case Condition::Applied:
+            return action.results[rule.from].status == StepStatus::Applied;
+        case Condition::Damaged:
+            return action.results[rule.from].healthLoss > 0;
+        case Condition::Killed:
+            return action.results[rule.from].kills > 0;
+        case Condition::TargetLost:
+            return action.results[rule.from].status == StepStatus::TargetLost;
+        case Condition::Drawn:
+            return !action.results[rule.from].drawnCards.empty();
+        case Condition::Restored:
+            return action.results[rule.from].healthRestored > 0;
+    }
+    return false;
+}
+
 Error executeSteps(Resolution& context,
                    Character& actor,
                    PendingAction& action,
@@ -141,7 +149,7 @@ Error executeSteps(Resolution& context,
     {
         const std::size_t index = action.results.size();
         const Step& step = card.steps[index];
-        if (context.state.phase == Phase::Choosing && std::holds_alternative<Attack>(step))
+        if (context.state.phase == Phase::Choosing && delayed(card, index))
         {
             break;
         }
@@ -152,13 +160,18 @@ Error executeSteps(Resolution& context,
         }
         --context.remaining;
         StepResult result;
-        if (actor.body.health == 0)
+        if (actor.body.health == 0 && !std::holds_alternative<Attack>(step))
         {
             result.status = StepStatus::SourceLost;
         }
+        else if (!card.rules.empty() && !conditionMet(card.rules[index], action, actor.body))
+        {
+            result.status = StepStatus::ConditionFailed;
+        }
         else
         {
-            const Error error = std::visit(ExecuteStep{context, actor, action, result}, step);
+            const Error error =
+                std::visit(ExecuteStep{context, actor, action, result, card.targetLoss}, step);
             if (error != Error::None)
             {
                 return error;
@@ -182,7 +195,7 @@ Error finishAction(Resolution& context,
                                                 {
                                                     return step.status == StepStatus::TargetLost;
                                                 });
-    if (lostTarget && !action.hasAppliedEffect)
+    if (lostTarget && !action.hasAppliedEffect && card.targetLoss != TargetLoss::Consume)
     {
         if (increase(actor.energy, action.reservedCost) != Error::None)
         {
@@ -191,7 +204,7 @@ Error finishAction(Resolution& context,
         actor.hand.push_back(action.card);
         context.events.emplace_back(Refunded{action.id, action.card.id});
     }
-    else if (card.exhaust)
+    else if (card.exhaust || card.kind != ActionKind::Card)
     {
         actor.exhausted.push_back(action.card);
     }

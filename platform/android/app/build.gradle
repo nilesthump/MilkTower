@@ -13,8 +13,8 @@ android {
         applicationId = 'io.github.nilesthump.milktower'
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = '0.1-dev'
+        versionCode = providers.gradleProperty('milkBuildNumber').getOrElse('1').toInteger()
+        versionName = providers.gradleProperty('milkVersion').getOrElse('0.1-dev')
         ndk {
             abiFilters 'arm64-v8a'
         }

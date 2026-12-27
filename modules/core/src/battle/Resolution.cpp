@@ -1,7 +1,9 @@
 #include "battle/Resolution.hpp"
 
 #include "effect/Damage.hpp"
+#include "effect/Fighter.hpp"
 #include "milk/core/BattleTypes.hpp"
+#include "milk/core/Random.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -9,6 +11,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -39,6 +42,13 @@ struct Reaction
     Unit source;
     Unit target;
     std::size_t depth;
+    int amount = 0;
+    int stage = 0;
+    int priority = 0;
+    std::size_t event = 0;
+    std::size_t ability = 0;
+    std::size_t sequence = 0;
+    ReactionEffect effect = ReactionEffect::Damage;
 };
 
 struct Elimination
@@ -93,7 +103,12 @@ public:
     {
     }
 
-    Error strike(Unit source, Unit target, int amount, std::size_t depth, StepResult* directResult)
+    Error strike(Unit source,
+                 Unit target,
+                 int amount,
+                 std::size_t depth,
+                 StepResult* directResult,
+                 bool newBeat = true)
     {
         if (depth > kMaxReactionDepth || mContext.remaining == 0)
         {
@@ -103,22 +118,15 @@ public:
         Fighter& victim = target.body;
         const HitResult hit = applyDamage(victim, amount);
         mContext.events.emplace_back(
-            Hit{source.id, target.id, hit.healthLost, hit.blockSpent, hit.consumedShield});
+            Hit{source.id, target.id, hit.healthLost, hit.blockSpent, hit.consumedShield, newBeat});
 
         const bool killed = victim.health == 0;
         if (killed)
         {
             mContext.events.emplace_back(Died{target.id});
             mElimination.record(target.id, mContext.events.size());
-            if (victim.deathDamage > 0 || victim.reviveHealth > 0)
-            {
-                mStack.push_back({Trigger::OnDeath, target, source, depth + 1});
-            }
         }
-        else if (victim.counterDamage > 0)
-        {
-            mStack.push_back({Trigger::Counter, target, source, depth + 1});
-        }
+        enqueue(target, source, depth + 1, killed, hit.healthLost);
 
         // 只有原攻击的命中计入吸血和击杀。反击及亡语沿用同一伤害原语，但独立归属。
         const Error error = directResult ? addDirectHit(*directResult, hit, killed) : Error::None;
@@ -127,8 +135,8 @@ public:
 
     Error finish()
     {
-        // 每次直接命中最多产生一条反应。按命中顺序出栈，子链压在未处理的同级之前。
-        std::ranges::reverse(mStack);
+        // 只排序同一父节点的新反应。子链仍压在未处理的同级前面。
+        order(0);
         while (!mStack.empty())
         {
             const Reaction reaction = mStack.back();
@@ -136,17 +144,98 @@ public:
             // 反应指向触发这次命中的来源。只保留祖先，不能把上一条同级反应带进诊断。
             mAncestors.resize(reaction.depth - 1);
             mAncestors.push_back(reaction.target.id);
+            const auto first = mStack.size();
             const Error error = react(reaction);
+            order(first);
             if (error != Error::None)
             {
                 return error;
             }
         }
-        mContext.state.outcome = mElimination.outcome(mContext.state);
+        mAncestors.clear();
+        if (mContext.state.outcome == Outcome::Ongoing)
+        {
+            mContext.state.outcome = mElimination.outcome(mContext.state);
+        }
         return Error::None;
     }
 
 private:
+    void enqueue(Unit owner, Unit target, std::size_t depth, bool killed, int lost)
+    {
+        auto& body = owner.body.get();
+        const auto event = mContext.events.size();
+        const Trigger type = killed ? Trigger::OnDeath : Trigger::Counter;
+        const auto amount = killed ? body.deathDamage : body.counterDamage;
+        if (amount > 0)
+        {
+            mStack.push_back({type, owner, target, depth, amount, 0, 0, event, 0, mSequence++});
+        }
+        for (std::size_t i = 0; i < body.reactions.size(); ++i)
+        {
+            auto& rule = body.reactions[i];
+            if (!rule.remaining || (rule.kind == ReactionKind::Death) != killed)
+            {
+                continue;
+            }
+            if (rule.condition == Condition::Damaged ? lost == 0
+                                                     : !fighterCondition(rule.condition, body))
+            {
+                continue;
+            }
+            // 占用次数必须早于下一次命中或子链。失败时整份候选战场被丢弃。
+            --rule.remaining;
+            mStack.push_back({type,
+                              owner,
+                              target,
+                              depth,
+                              rule.amount,
+                              rule.stage,
+                              rule.priority,
+                              event,
+                              i + 1,
+                              mSequence++,
+                              rule.effect});
+        }
+        if (killed && body.reviveHealth > 0)
+        {
+            // 复活在同一死亡事件的所有亡语之后执行。
+            mStack.push_back({Trigger::Revive,
+                              owner,
+                              target,
+                              depth,
+                              0,
+                              std::numeric_limits<int>::max(),
+                              std::numeric_limits<int>::min(),
+                              event,
+                              body.reactions.size() + 1,
+                              mSequence++});
+        }
+    }
+
+    void order(std::size_t first)
+    {
+        if (mStack.size() - first < 2)
+        {
+            return;
+        }
+        auto key = [](const Reaction& r)
+        {
+            return std::tuple{r.stage,
+                              -static_cast<std::int64_t>(r.priority),
+                              r.event,
+                              r.source.id,
+                              r.ability,
+                              r.sequence};
+        };
+        std::sort(mStack.begin() + static_cast<std::ptrdiff_t>(first),
+                  mStack.end(),
+                  [&](const Reaction& left, const Reaction& right)
+                  {
+                      return key(left) > key(right);
+                  });
+    }
+
     Error fail(Error error, UnitId source, std::optional<UnitId> target = std::nullopt)
     {
         mAncestors.push_back(source);
@@ -158,9 +247,68 @@ private:
         return error;
     }
 
+    static std::optional<Unit> vacancy(auto& team, UnitId source)
+    {
+        for (auto& member : team)
+        {
+            if (!member.body.health && source != UnitId{member.id})
+            {
+                return Unit{member.id, member.body};
+            }
+        }
+        return std::nullopt;
+    }
+
+    Error applySupport(const Reaction& reaction)
+    {
+        auto target = reaction.source;
+        if (reaction.effect == ReactionEffect::Summon)
+        {
+            // 就地补入第一个空战位，保留其稳定身份、已消耗次数和手牌。禁止替换活人。
+            auto& state = mContext.state;
+            const auto slot = std::holds_alternative<CharacterId>(target.id)
+                                  ? vacancy(state.characters, target.id)
+                                  : vacancy(state.enemies, target.id);
+            if (!slot)
+            {
+                return Error::None;
+            }
+            target = *slot;
+        }
+        if (reaction.depth > kMaxReactionDepth || !mContext.remaining)
+        {
+            return fail(Error::BudgetExceeded, reaction.source.id, target.id);
+        }
+        --mContext.remaining;
+        Fighter& body = target.body;
+        int amount = reaction.amount;
+        if (reaction.effect == ReactionEffect::Shield)
+        {
+            const auto error = applyShield(body, Shield{amount});
+            if (error != Error::None)
+            {
+                return fail(error, reaction.source.id, target.id);
+            }
+        }
+        else
+        {
+            amount = applyHeal(body, amount);
+            if (reaction.effect == ReactionEffect::Summon)
+            {
+                mElimination.record(target.id, 0);
+            }
+        }
+        mContext.events.emplace_back(
+            ReactionApplied{reaction.source.id, target.id, reaction.effect, amount});
+        return Error::None;
+    }
+
     Error react(const Reaction& reaction)
     {
-        const auto& [trigger, source, target, depth] = reaction;
+        const auto trigger = reaction.trigger;
+        const auto& source = reaction.source;
+        const auto& target = reaction.target;
+        const auto depth = reaction.depth;
         Fighter& owner = source.body;
         const bool isAlive = owner.health > 0;
         if ((trigger == Trigger::Counter) != isAlive)
@@ -180,12 +328,11 @@ private:
             return Error::None;
         }
 
-        // 先压入复活，从而让亡语及其子反应全部结清后再复活。
-        if (trigger == Trigger::OnDeath && owner.reviveHealth > 0)
+        if (reaction.effect != ReactionEffect::Damage)
         {
-            mStack.push_back({Trigger::Revive, source, target, depth});
+            return applySupport(reaction);
         }
-        const int amount = isAlive ? owner.counterDamage : owner.deathDamage;
+        const int amount = reaction.amount;
         if (amount == 0 || target.body.get().health == 0)
         {
             return Error::None;
@@ -193,61 +340,135 @@ private:
         return strike(source, target, amount, depth, nullptr);
     }
 
+    std::size_t mSequence = 0;
     Resolution& mContext;
     Elimination mElimination;
     std::vector<Reaction> mStack;
     std::vector<UnitId> mAncestors;
 };
+
+bool sourceAllowed(const Fighter& actor, SourcePolicy policy)
+{
+    return policy == SourcePolicy::PersistAfterDeath ||
+           ((policy == SourcePolicy::RequireAlive) == (actor.health > 0));
+}
+
+std::vector<Enemy*>
+targets(BattleState& state, const Attack& attack, std::optional<EnemyId> selected, TargetLoss loss)
+{
+    std::vector<Enemy*> result;
+    for (auto& enemy : state.enemies)
+    {
+        if (enemy.body.health > 0)
+        {
+            result.push_back(&enemy);
+        }
+    }
+    if (!attack.order.empty())
+    {
+        // 排序只改变本次命中的遍历顺序，未列出的实例保持原战位顺序。
+        std::stable_sort(result.begin(),
+                         result.end(),
+                         [&](const Enemy* a, const Enemy* b)
+                         {
+                             return std::ranges::find(attack.order, a->id) <
+                                    std::ranges::find(attack.order, b->id);
+                         });
+    }
+    if (attack.target == Target::RandomEnemy && !result.empty())
+    {
+        // 每个批次只采样一次，候选顺序与群攻相同。失败重试时由候选战场回滚随机流。
+        return {result[random::index(result.size(), state.targetState)]};
+    }
+    if (attack.target == Target::Selected)
+    {
+        const auto it = std::ranges::find_if(result,
+                                             [&](const Enemy* enemy)
+                                             {
+                                                 return selected == enemy->id;
+                                             });
+        if (it != result.end())
+        {
+            return {*it};
+        }
+        if (loss == TargetLoss::Retarget && !result.empty())
+        {
+            return {result.front()};
+        }
+        return {};
+    }
+    return result;
+}
 } // namespace
 
 Error resolveAttack(Resolution& context,
                     CharacterId source,
                     std::optional<EnemyId> target,
                     const Attack& attack,
-                    StepResult& result)
+                    StepResult& result,
+                    TargetLoss targetLoss)
 {
     auto& state = context.state;
     const auto actor = std::ranges::find(state.characters, source, &Character::id);
-    if (actor == state.characters.end() || actor->body.health == 0)
+    if (actor == state.characters.end() || !sourceAllowed(actor->body, attack.source))
     {
         result.status = StepStatus::SourceLost;
         return Error::None;
     }
-
     result.status = StepStatus::TargetLost;
+    Batch batch(context);
+    auto group = targets(state, attack, target, targetLoss);
+    bool any = false;
     for (int wave = 0; wave < attack.hits; ++wave)
     {
-        Batch batch(context);
-        bool hitAny = false;
-        // 战位固定，批内反应延后，下一波才重新选取存活目标。
-        for (Enemy& enemy : state.enemies)
+        if (wave && attack.batch != BatchMode::Combined)
         {
-            if (enemy.body.health == 0 || (attack.target == Target::Selected && target != enemy.id))
+            group = targets(state, attack, target, targetLoss);
+        }
+        if (group.empty())
+        {
+            break;
+        }
+        bool first = true;
+        for (auto* enemy : group)
+        {
+            if (enemy->body.health == 0)
             {
                 continue;
             }
-            hitAny = true;
-            const Error error = batch.strike({source, actor->body},
-                                             {enemy.id, enemy.body},
-                                             attack.amount,
-                                             0,
-                                             &result);
+            any = true;
+            const auto error = batch.strike({source, actor->body},
+                                            {enemy->id, enemy->body},
+                                            attack.amount,
+                                            0,
+                                            &result,
+                                            first || attack.batch == BatchMode::PerTarget);
+            first = false;
             if (error != Error::None)
             {
                 return error;
             }
+            if (attack.batch == BatchMode::PerTarget)
+            {
+                const auto settled = batch.finish();
+                if (settled != Error::None || state.outcome != Outcome::Ongoing ||
+                    !sourceAllowed(actor->body, attack.source))
+                {
+                    return settled;
+                }
+            }
         }
-        if (!hitAny)
+        if (attack.batch == BatchMode::PerWave)
         {
-            break;
-        }
-        const Error error = batch.finish();
-        if (error != Error::None || state.outcome != Outcome::Ongoing || actor->body.health == 0)
-        {
-            return error;
+            const auto settled = batch.finish();
+            if (settled != Error::None || state.outcome != Outcome::Ongoing ||
+                !sourceAllowed(actor->body, attack.source))
+            {
+                return settled;
+            }
         }
     }
-    return Error::None;
+    return attack.batch == BatchMode::Combined && any ? batch.finish() : Error::None;
 }
 
 Error resolveEnemyAttack(Resolution& context, EnemyId source, CharacterId target, int amount)

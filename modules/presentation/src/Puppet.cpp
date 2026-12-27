@@ -340,6 +340,9 @@ void Puppet::bind(ax::Sprite& sprite, std::string name)
     mBody = &sprite;
     mName = std::move(name);
     mScale = sprite.getScale();
+    const auto dimensions = sprite.getContentSize();
+    const float pixels = std::max(dimensions.width, dimensions.height) * mScale;
+    mMotionScale = pixels < 140 ? pixels / 192.f : 1.f;
     mBase = sprite.getPosition() - Vec2(0, sprite.getContentSize().height * mScale / 2);
     sprite.setAnchorPoint({0.5f, 0});
     sprite.setPosition(mBase);
@@ -501,7 +504,8 @@ void Puppet::pose(float clock, const Gesture& p)
         (heavy ? .065f : .032f) * breath - .16f * p.windup - .08f * p.recoil + .04f * p.arc;
     mBody->setScale(mScale * (1 - .5f * squash - .59f * tumble),
                     mScale * (1 + squash - .42f * tumble));
-    mBody->setPosition(mBase + Vec2(std::round(direction * dx), std::round(dy)));
+    mBody->setPosition(
+        mBase + Vec2(std::round(direction * dx * mMotionScale), std::round(dy * mMotionScale)));
     mBody->setRotation(direction * angle);
     const auto fade = std::clamp((p.fall - .42f) / .53f, 0.f, 1.f);
     mBody->setOpacity(static_cast<std::uint8_t>(255 * (1 - fade)));

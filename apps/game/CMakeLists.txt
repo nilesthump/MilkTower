@@ -16,27 +16,33 @@ add_subdirectory("${MILK_ROOT}" rules EXCLUDE_FROM_ALL)
 set(_AX_ROOT "${AX_ROOT}")
 list(APPEND CMAKE_MODULE_PATH "${_AX_ROOT}/cmake/Modules")
 foreach(feature EXT_HINT ENABLE_MSEDGE_WEBVIEW2 ENABLE_MFMEDIA ENABLE_MEDIA ENABLE_VLC_MEDIA
-        ENABLE_AUDIO ENABLE_3D ENABLE_PHYSICS ENABLE_CONSOLE ENABLE_HTTP ENABLE_WEBSOCKET)
+        ENABLE_3D ENABLE_PHYSICS ENABLE_CONSOLE ENABLE_HTTP ENABLE_WEBSOCKET)
     set(AX_${feature} OFF CACHE BOOL "" FORCE)
 endforeach()
+option(MILK_PLAY_AUDIO "Enable optional local audio cues" OFF)
+set(AX_ENABLE_AUDIO ${MILK_PLAY_AUDIO} CACHE BOOL "" FORCE)
 include(AXBuildSet)
 add_subdirectory("${_AX_ROOT}/core" "${ENGINE_BINARY_PATH}/axmol/core")
 
 add_library(MilkPresentation STATIC
     "${MILK_ROOT}/modules/presentation/src/Scene.cpp"
+    "${MILK_ROOT}/modules/presentation/src/Visuals.cpp"
     "${MILK_ROOT}/modules/presentation/src/Puppet.cpp"
     "${MILK_ROOT}/modules/presentation/src/CombatEffects.cpp"
     "${MILK_ROOT}/modules/presentation/src/CombatMotion.cpp"
 )
 target_include_directories(MilkPresentation PUBLIC "${MILK_ROOT}/modules/presentation/include")
-target_link_libraries(MilkPresentation PUBLIC MilkViewModel ${_AX_CORE_LIB})
+target_link_libraries(MilkPresentation PUBLIC MilkViewModel MilkClientPlan ${_AX_CORE_LIB})
+if(MILK_PLAY_AUDIO)
+    target_compile_definitions(MilkPresentation PRIVATE MILK_PLAY_AUDIO=1)
+endif()
 if(ANDROID)
-    add_library(MilkTower SHARED Main.cpp)
+    add_library(MilkTower SHARED Main.cpp CompatibilityArt.cpp)
     target_link_libraries(MilkTower -Wl,--whole-archive cpp_android_spec -Wl,--no-whole-archive)
 else()
-    add_executable(MilkTower Main.cpp)
+    add_executable(MilkTower Main.cpp CompatibilityArt.cpp)
 endif()
-target_link_libraries(MilkTower MilkTowerSetup MilkNetwork MilkPresentation ${_AX_CORE_LIB})
+target_link_libraries(MilkTower MilkTowerSetup MilkNetwork MilkPersistence MilkPresentation ${_AX_CORE_LIB})
 if(MSVC)
     target_compile_options(MilkTower PRIVATE /utf-8)
     target_compile_options(MilkPresentation PRIVATE /utf-8)

@@ -65,7 +65,7 @@ consteval bool isDeterministic()
 }
 static_assert(isDeterministic());
 
-Error transition(BattleState& state, Signal signal)
+Error transition(BattleState& state, Signal signal, Catalog cards)
 {
     for (const auto& entry : kTransitions)
     {
@@ -82,10 +82,18 @@ Error transition(BattleState& state, Signal signal)
                 {
                     if (actor.handSize > 0)
                     {
-                        actor.discard.insert(actor.discard.end(),
-                                             actor.hand.begin(),
-                                             actor.hand.end());
-                        actor.hand.clear();
+                        // 药水、技能和主动遗物不占抽牌配额，也不随手牌洗回牌库。
+                        std::erase_if(actor.hand,
+                                      [&](const auto& item)
+                                      {
+                                          if (definitionFor(cards, item.definition).kind !=
+                                              ActionKind::Card)
+                                          {
+                                              return false;
+                                          }
+                                          actor.discard.push_back(item);
+                                          return true;
+                                      });
                     }
                 }
             }
@@ -121,7 +129,7 @@ Error finishRound(BattleState& state, Catalog cards)
 {
     if (state.outcome != Outcome::Ongoing)
     {
-        return transition(state, Signal::Complete);
+        return transition(state, Signal::Complete, cards);
     }
     for (auto& actor : state.characters)
     {
@@ -129,10 +137,10 @@ Error finishRound(BattleState& state, Catalog cards)
     }
     if (!anyoneCanAct(state, cards))
     {
-        return transition(state, endSignal(state));
+        return transition(state, endSignal(state), cards);
     }
     ++state.round;
-    return transition(state, Signal::Open);
+    return transition(state, Signal::Open, cards);
 }
 
 Error advanceEnemy(Resolution& context, Catalog cards)
@@ -160,7 +168,7 @@ Error advanceEnemy(Resolution& context, Catalog cards)
         }
         if (state.outcome != Outcome::Ongoing)
         {
-            return transition(state, Signal::Complete);
+            return transition(state, Signal::Complete, cards);
         }
     }
     ++state.turn;
@@ -176,11 +184,11 @@ Error advanceEnemy(Resolution& context, Catalog cards)
             drawCards(actor, actor.handSize > 0 ? actor.handSize : 1);
         }
     }
-    if (auto error = transition(state, Signal::Open); error != Error::None)
+    if (auto error = transition(state, Signal::Open, cards); error != Error::None)
     {
         return error;
     }
-    return anyoneCanAct(state, cards) ? Error::None : transition(state, endSignal(state));
+    return anyoneCanAct(state, cards) ? Error::None : transition(state, endSignal(state), cards);
 }
 
 Error markChoice(BattleState& state, const Command& command)
@@ -223,7 +231,7 @@ Error handleGrace(BattleState& state, Catalog cards, const Command& command)
         {
             return Error::StaleWindow;
         }
-        return transition(state, anyoneCanAct(state, cards) ? Signal::Open : Signal::Pass);
+        return transition(state, anyoneCanAct(state, cards) ? Signal::Open : Signal::Pass, cards);
     }
     if (!std::holds_alternative<UndoEnd>(command))
     {
@@ -236,9 +244,9 @@ Error handleGrace(BattleState& state, Catalog cards, const Command& command)
     if (anyoneCanAct(state, cards))
     {
         ++state.round;
-        return transition(state, Signal::Open);
+        return transition(state, Signal::Open, cards);
     }
-    return endSignal(state) == Signal::Pass ? transition(state, Signal::Pass) : Error::None;
+    return endSignal(state) == Signal::Pass ? transition(state, Signal::Pass, cards) : Error::None;
 }
 
 void diagnose(Update& update, Resolution& context, Error error)
@@ -275,7 +283,7 @@ Error dispatch(Resolution& context, Catalog cards, const Command& command)
     {
         return error;
     }
-    return transition(state, Signal::Lock);
+    return transition(state, Signal::Lock, cards);
 }
 } // namespace
 
@@ -284,6 +292,7 @@ Battle::Battle(BattleSetup setup)
       mState{std::move(setup.characters), std::move(setup.enemies), {}, setup.firstSeat},
       mBudget(setup.budget)
 {
+    mState.targetState = setup.targetState;
 }
 
 std::variant<Battle, Error> Battle::create(BattleSetup setup)
@@ -294,6 +303,17 @@ std::variant<Battle, Error> Battle::create(BattleSetup setup)
     }
     for (auto& actor : setup.characters)
     {
+        // 所有主动操作共享实例 ID、费用及合法目标校验。能力不依赖随机抽到。
+        std::erase_if(actor.drawPile,
+                      [&](const auto& item)
+                      {
+                          if (definitionFor(setup.cards, item.definition).kind == ActionKind::Card)
+                          {
+                              return false;
+                          }
+                          actor.hand.push_back(item);
+                          return true;
+                      });
         if (actor.handSize > 0)
         {
             random::shuffle(actor.drawPile, actor.shuffleState);
@@ -303,7 +323,8 @@ std::variant<Battle, Error> Battle::create(BattleSetup setup)
     Battle battle(std::move(setup));
     if (!anyoneCanAct(battle.mState, battle.mCards))
     {
-        if (auto error = transition(battle.mState, endSignal(battle.mState)); error != Error::None)
+        if (auto error = transition(battle.mState, endSignal(battle.mState), battle.mCards);
+            error != Error::None)
         {
             return error;
         }

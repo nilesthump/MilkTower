@@ -1,5 +1,8 @@
 #include "milk/application/Run.hpp"
 
+#include "Decision.hpp"
+#include "Stage.hpp"
+
 #include "milk/core/Battle.hpp"
 #include "milk/core/BattleTypes.hpp"
 #include "milk/core/Random.hpp"
@@ -8,166 +11,96 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <map>
 #include <optional>
-#include <set>
+#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
 
 namespace milk::application
 {
-namespace
+void Run::addCard(std::size_t seat, battle::DefinitionId definition)
 {
-constexpr std::size_t kRewardCount = 3;
-constexpr std::uint64_t kDeckStream = 0;
-constexpr std::uint64_t kRewardStream = 1;
-
-std::uint64_t nodeSeed(std::uint64_t seed, NodeId id, std::uint64_t stream, std::size_t seat)
-{
-    // 位 0 区分用途，位 1 到 32 为节点，高位为战位。保留单人原有随机序列。
-    seed ^=
-        (static_cast<std::uint64_t>(seat) << 33) | (static_cast<std::uint64_t>(id) << 1) | stream;
-    return random::next(seed);
-}
-
-void addCard(std::vector<battle::BattleCard>& deck,
-             std::size_t seat,
-             std::size_t seats,
-             battle::DefinitionId definition)
-{
-    // 双人按奇偶分配实例编号，独立选择的到达次序不影响发牌。
-    const auto id = static_cast<std::uint32_t>(deck.size() * seats + seat + 1);
+    // 按战位交错分配实例编号，独立选择的到达次序不影响发牌。
+    auto& deck = mStates[seat].deck;
+    const auto id = static_cast<std::uint32_t>(deck.size() * seats() + seat + 1);
     deck.push_back({battle::CardId{id}, definition});
 }
 
-bool validNode(const Node& node)
-{
-    switch (node.kind)
-    {
-        case NodeKind::Rest:
-            return !node.next.empty() && node.enemies.empty() && node.heal > 0;
-        case NodeKind::Battle:
-            return !node.next.empty() && !node.enemies.empty() && node.heal == 0;
-        case NodeKind::Boss:
-            return node.next.empty() && !node.enemies.empty() && node.heal == 0;
-    }
-    return false;
-}
-
-bool validMap(const RunSetup& setup)
-{
-    if (setup.entries.empty())
-    {
-        return false;
-    }
-    struct Vertex
-    {
-        const Node* node;
-        std::size_t incoming = 0;
-    };
-    std::map<NodeId, Vertex> graph;
-    for (const auto& node : setup.nodes)
-    {
-        if (!validNode(node) || !graph.emplace(node.id, Vertex{&node}).second)
-        {
-            return false;
-        }
-    }
-    for (const auto& node : setup.nodes)
-    {
-        std::set<NodeId> links;
-        for (NodeId next : node.next)
-        {
-            auto target = graph.find(next);
-            if (target == graph.end() || !links.insert(next).second)
-            {
-                return false;
-            }
-            ++target->second.incoming;
-        }
-    }
-
-    // 入口必须正好覆盖所有根节点。从入口做拓扑遍历同时检查孤岛、环和悬空节点。
-    std::vector<NodeId> queue = setup.entries;
-    std::set<NodeId> seen;
-    for (const NodeId entry : queue)
-    {
-        auto vertex = graph.find(entry);
-        if (vertex == graph.end() || vertex->second.incoming != 0 || !seen.insert(entry).second)
-        {
-            return false;
-        }
-    }
-    for (std::size_t i = 0; i < queue.size(); ++i)
-    {
-        for (NodeId next : graph.at(queue[i]).node->next)
-        {
-            if (--graph.at(next).incoming == 0)
-            {
-                queue.push_back(next);
-            }
-        }
-    }
-    return queue.size() == graph.size();
-}
-} // namespace
-
 Run::Run(RunSetup setup)
     : mSetup(std::move(setup)),
-      mStates(mSetup.seats)
+      mStates(mSetup.seats),
+      mTeamGold(mSetup.mode.teamGold)
 {
     for (std::size_t seat = 0; seat < mSetup.seats; ++seat)
     {
         auto& player = mStates[seat];
         player.maxHealth = mSetup.maxHealth;
         player.health = mSetup.maxHealth;
+        player.gold = mSetup.mode.startingGold;
         player.choices = mSetup.entries;
         for (const auto definition : mSetup.deck)
         {
-            addCard(player.deck, seat, mSetup.seats, definition);
+            addCard(seat, definition);
         }
     }
 }
 
-std::variant<Run, battle::Error> Run::create(RunSetup setup)
+std::variant<Run, battle::Error> Run::create(RunSetup setup, GenerationReport* report)
 {
+    GenerationReport generated;
+    auto& result = report ? *report : generated;
+    result = {setup.stage.chapter,
+              setup.stage.templateId,
+              setup.stage.algorithm,
+              setup.seed,
+              setup.seats};
+    result.failure = "开局人数、角色属性或起始牌组无效";
     // 即使每位玩家每个节点都选一张奖励，新牌实例也不能越过标识符上限。
     constexpr std::size_t kMaxCards = std::numeric_limits<std::uint32_t>::max();
     if (setup.maxHealth <= 0 || setup.energy <= 0 || setup.handSize <= 0 || setup.deck.empty() ||
-        setup.seats == 0 || setup.seats > 2 || setup.deck.size() > kMaxCards / setup.seats ||
-        setup.nodes.size() > kMaxCards / setup.seats - setup.deck.size() || !validMap(setup))
+        !decision::prepare(setup) || setup.deck.size() > kMaxCards / setup.seats ||
+        setup.nodes.size() > kMaxCards / setup.seats - setup.deck.size() ||
+        !stage::generate(setup, result))
     {
         return battle::Error::InvalidSetup;
     }
-    const auto factor = static_cast<int>(setup.seats);
-    for (auto& node : setup.nodes)
+    // 每个剧情阶段至多再发一张牌，分支不能绕过全局实例编号限制。
+    auto remaining = kMaxCards / setup.seats - setup.deck.size() - setup.nodes.size();
+    for (const auto& node : setup.nodes)
     {
-        for (auto& enemy : node.enemies)
+        if (node.branches.size() > remaining)
         {
-            auto& body = enemy.body;
-            if (body.health <= 0 || body.health > body.maxHealth ||
-                body.reviveHealth > body.maxHealth ||
-                body.maxHealth > std::numeric_limits<int>::max() / factor)
-            {
-                return battle::Error::InvalidSetup;
-            }
-            body.health *= factor;
-            body.maxHealth *= factor;
+            result.failure = "剧情发牌数量超出实例编号范围";
+            return battle::Error::InvalidSetup;
         }
+        remaining -= node.branches.size();
     }
     Run run(std::move(setup));
     for (const auto& node : run.nodes())
     {
-        if (node.kind != NodeKind::Rest)
+        if (node.kind != NodeKind::Battle && node.kind != NodeKind::Boss)
         {
-            auto created = run.makeBattle(node);
+            continue;
+        }
+        // 校验所有候选，但不在开局预抽敌群，也不推进任何存档随机流。
+        auto trial = node;
+        const auto count = std::max<std::size_t>(1, node.encounters.size());
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            if (!node.encounters.empty())
+            {
+                trial.enemies = node.encounters[i].enemies;
+            }
+            auto created = run.makeBattle(trial);
             if (const auto* error = std::get_if<battle::Error>(&created))
             {
+                result.failure = "卡牌或遭遇不符合战斗规则，节点 " + std::to_string(node.id.value);
                 return *error;
             }
         }
     }
+    run.mGeneration = result;
     return run;
 }
 
@@ -184,20 +117,40 @@ std::variant<battle::Battle, battle::Error> Run::makeBattle(const Node& node) co
         hero.energyPerTurn = mSetup.energy;
         hero.drawPile = player.deck;
         hero.handSize = mSetup.handSize;
-        hero.shuffleState = nodeSeed(mSetup.seed, node.id, kDeckStream, seat);
+        hero.shuffleState = stage::deckSeed(node, seat);
         heroes.push_back(std::move(hero));
     }
-    return battle::Battle::create({mSetup.cards, std::move(heroes), node.enemies});
+    battle::BattleSetup setup{mSetup.cards, std::move(heroes), node.enemies};
+    setup.targetState = stage::targetSeed(node);
+    return battle::Battle::create(std::move(setup));
 }
 
 bool Run::enter(NodeId id)
+{
+    if (mSetup.mode.route.method != VoteMethod::Host && seats() > 1)
+    {
+        return false;
+    }
+    return commitRoute(id);
+}
+
+bool Run::commitRoute(NodeId id)
 {
     const auto& team = state();
     if (team.phase != RunPhase::Map || std::ranges::find(team.choices, id) == team.choices.end())
     {
         return false;
     }
-    const Node& node = *findNode(id);
+    auto slot = std::ranges::find(mSetup.nodes, id, &Node::id);
+    if (slot == mSetup.nodes.end())
+    {
+        return false;
+    }
+    auto node = *slot;
+    if (!stage::reveal(node, mStates, controllers()))
+    {
+        return false;
+    }
     if (node.kind == NodeKind::Rest)
     {
         for (auto& player : mStates)
@@ -205,6 +158,14 @@ bool Run::enter(NodeId id)
             player.health += std::min(node.heal, player.maxHealth - player.health);
         }
         returnToMap(node);
+    }
+    else if (node.kind == NodeKind::Shop || node.kind == NodeKind::Story)
+    {
+        for (auto& player : mStates)
+        {
+            player.phase = node.kind == NodeKind::Shop ? RunPhase::Shop : RunPhase::Story;
+            player.choices.clear();
+        }
     }
     else
     {
@@ -221,9 +182,12 @@ bool Run::enter(NodeId id)
             player.choices.clear();
         }
     }
+    *slot = std::move(node);
+    mConflict = false;
     for (auto& player : mStates)
     {
         player.path.push_back(id);
+        player.routeVote.reset();
     }
     return true;
 }
@@ -262,17 +226,22 @@ battle::Update Run::submit(const battle::Command& command)
 
 void Run::offerRewards(NodeId id)
 {
+    const auto& node = *findNode(id);
+    const auto count = stage::scaling(mSetup, node).rewardCount;
     for (std::size_t seat = 0; seat < mSetup.seats; ++seat)
     {
         auto& player = mStates[seat];
         for (const auto& card : mSetup.cards)
         {
-            player.rewards.push_back(card.id);
+            if (card.kind == battle::ActionKind::Card)
+            {
+                player.rewards.push_back(card.id);
+            }
         }
         std::ranges::sort(player.rewards);
-        auto seed = nodeSeed(mSetup.seed, id, kRewardStream, seat);
-        random::shuffle(player.rewards, seed);
-        player.rewards.resize(std::min(kRewardCount, player.rewards.size()));
+        player.rewardState = stage::rewardSeed(node, seat);
+        random::shuffle(player.rewards, player.rewardState);
+        player.rewards.resize(std::min(count, player.rewards.size()));
         player.phase = RunPhase::Reward;
     }
 }
@@ -309,7 +278,7 @@ bool Run::reward(std::size_t seat, std::optional<battle::DefinitionId> choice)
         auto& player = mStates[index];
         if (const auto& card = player.rewardChoice)
         {
-            addCard(player.deck, index, mSetup.seats, *card);
+            addCard(index, *card);
         }
         // 全队胜利后，倒下的角色以一点生命进入后续节点。
         player.health = std::max(1, player.health);
@@ -320,6 +289,7 @@ bool Run::reward(std::size_t seat, std::optional<battle::DefinitionId> choice)
 
 void Run::returnToMap(const Node& node)
 {
+    mConflict = false;
     for (auto& player : mStates)
     {
         player.choices = node.next;
@@ -327,6 +297,8 @@ void Run::returnToMap(const Node& node)
         player.rewards.clear();
         player.rewardConfirmed = false;
         player.rewardChoice.reset();
+        player.option.reset();
+        player.confirmed = false;
     }
     mBattle.reset();
 }
@@ -334,6 +306,11 @@ void Run::returnToMap(const Node& node)
 std::size_t Run::seats() const
 {
     return mStates.size();
+}
+
+const GenerationReport& Run::generation() const
+{
+    return mGeneration;
 }
 
 const RunState& Run::state() const

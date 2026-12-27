@@ -80,7 +80,30 @@ private:
 
     void write(const battle::CardDefinition& card)
     {
-        fields(card.id, card.cost, card.steps, card.priority, card.exhaust);
+        fields(card.id,
+               card.cost,
+               card.steps,
+               card.priority,
+               card.exhaust,
+               card.kind,
+               card.targetLoss,
+               card.rules);
+    }
+
+    void write(const battle::StepRule& rule)
+    {
+        fields(rule.timing, rule.condition, rule.from);
+    }
+
+    void write(const battle::ReactionRule& rule)
+    {
+        fields(rule.kind,
+               rule.priority,
+               rule.remaining,
+               rule.amount,
+               rule.stage,
+               rule.condition,
+               rule.effect);
     }
 
     void write(const battle::Step& step)
@@ -92,7 +115,12 @@ private:
                 using Effect = std::decay_t<decltype(effect)>;
                 if constexpr (std::is_same_v<Effect, battle::Attack>)
                 {
-                    fields(effect.amount, effect.hits, effect.target);
+                    fields(effect.amount,
+                           effect.hits,
+                           effect.target,
+                           effect.batch,
+                           effect.source,
+                           effect.order);
                 }
                 else if constexpr (std::is_same_v<Effect, battle::Draw> ||
                                    std::is_same_v<Effect, battle::Shield>)
@@ -120,9 +148,122 @@ private:
             step);
     }
 
+    void write(NodeId id)
+    {
+        write(id.value);
+    }
+
     void write(const Node& node)
     {
-        fields(node.id, node.name, node.kind, node.next, node.enemies, node.heal);
+        fields(node.id,
+               node.name,
+               node.kind,
+               node.next,
+               node.enemies,
+               node.heal,
+               node.encounters,
+               node.scale,
+               node.seed,
+               node.encounterState,
+               node.encounterId,
+               node.revealed,
+               node.options,
+               node.decision,
+               node.offerCount,
+               node.refresh.price,
+               node.refresh.owner,
+               node.refresh.limit,
+               node.refreshCount,
+               node.offerPool,
+               node.branches,
+               node.storyStep);
+    }
+
+    void write(const StoryStep& step)
+    {
+        fields(step.id, step.name, step.options, step.decision);
+    }
+
+    void write(const NodeOption& item)
+    {
+        fields(item.id,
+               item.name,
+               item.price,
+               item.owner,
+               item.stock,
+               item.card,
+               item.heal,
+               item.gold,
+               item.minCharacters,
+               item.minParticipants,
+               item.next);
+    }
+
+    void write(const VotePolicy& vote)
+    {
+        fields(vote.method, vote.unit, vote.tie, vote.weights);
+    }
+
+    void write(const Mode& mode)
+    {
+        fields(mode.minParticipants,
+               mode.maxParticipants,
+               mode.minCharacters,
+               mode.maxCharacters,
+               mode.allowDuplicates,
+               mode.route,
+               mode.startingGold,
+               mode.teamGold,
+               mode.avatarCount,
+               mode.transfers.betweenCharacters,
+               mode.transfers.deposit,
+               mode.transfers.withdraw);
+    }
+
+    void write(const ScaleRule& rule)
+    {
+        fields(rule.characters,
+               rule.healthPercent,
+               rule.attackPercent,
+               rule.enemyLimit,
+               rule.rewardCount);
+    }
+
+    void write(const Encounter& encounter)
+    {
+        fields(encounter.id,
+               encounter.enemies,
+               encounter.minCharacters,
+               encounter.maxHealthPercent);
+    }
+
+    void write(const PathRequirement& rule)
+    {
+        fields(rule.kind, rule.minimum, rule.everyPath, rule.preferred);
+    }
+
+    void write(const StageDefinition& stage)
+    {
+        fields(stage.chapter,
+               stage.templateId,
+               stage.algorithm,
+               stage.maxAttempts,
+               stage.floors,
+               stage.shuffleFloors,
+               stage.requirements);
+    }
+
+    void write(const GenerationReport& report)
+    {
+        fields(report.chapter,
+               report.templateId,
+               report.algorithm,
+               report.seed,
+               report.startingCharacters,
+               report.attempts,
+               report.selectedAttempt,
+               report.missedPreferences,
+               report.mapState);
     }
 
     void write(const battle::Fighter& body)
@@ -134,7 +275,8 @@ private:
                body.shields,
                body.counterDamage,
                body.deathDamage,
-               body.reviveHealth);
+               body.reviveHealth,
+               body.reactions);
     }
 
     void write(const battle::Enemy& enemy)
@@ -157,7 +299,12 @@ private:
                player.choices,
                player.rewards,
                player.rewardConfirmed,
-               player.rewardChoice);
+               player.rewardChoice,
+               player.rewardState,
+               player.gold,
+               player.routeVote,
+               player.option,
+               player.confirmed);
     }
 
     void write(const battle::Character& hero)
@@ -208,6 +355,34 @@ private:
 
     std::uint64_t mValue = 14695981039346656037ULL;
 };
+
+std::uint64_t checksumRun(const Run& run, bool includeTargetState)
+{
+    Checksum sum;
+    sum.fields(run.seats(),
+               run.generation(),
+               run.nodes(),
+               run.controllers(),
+               run.avatars(),
+               run.controlVersion(),
+               run.teamGold(),
+               run.conflict());
+    for (std::size_t seat = 0; seat < run.seats(); ++seat)
+    {
+        sum.fields(run.state(seat));
+    }
+    const auto* state = run.battleState();
+    sum.fields(state != nullptr);
+    if (state)
+    {
+        sum.fields(*state);
+        if (includeTargetState)
+        {
+            sum.fields(state->targetState);
+        }
+    }
+    return sum.value();
+}
 } // namespace
 
 std::uint64_t rulesChecksum(const RunSetup& setup)
@@ -219,24 +394,21 @@ std::uint64_t rulesChecksum(const RunSetup& setup)
                setup.entries,
                setup.maxHealth,
                setup.energy,
-               setup.handSize);
+               setup.handSize,
+               setup.stage,
+               setup.scale,
+               setup.mode);
     return sum.value();
 }
 
 std::uint64_t runChecksum(const Run& run)
 {
-    Checksum sum;
-    sum.fields(run.seats());
-    for (std::size_t seat = 0; seat < run.seats(); ++seat)
-    {
-        sum.fields(run.state(seat));
-    }
-    const auto* state = run.battleState();
-    sum.fields(state != nullptr);
-    if (state)
-    {
-        sum.fields(*state);
-    }
-    return sum.value();
+    return checksumRun(run, true);
+}
+
+std::uint64_t legacyRunChecksum(const Run& run)
+{
+    // 仅用于验证升级前的 v1 战斗快照，旧记录没有独立目标流。
+    return checksumRun(run, false);
 }
 } // namespace milk::application

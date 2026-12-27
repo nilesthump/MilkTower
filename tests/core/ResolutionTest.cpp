@@ -107,7 +107,7 @@ TEST(Resolution, AreaHitsFinishBeforeCounterAndNextWaveRequiresLivingSource)
     const Update update = battle.submit(Play{kHero, kCard});
     ASSERT_EQ(update.error, Error::None);
     const std::vector<Hit> expected = {{kHero, kFirst, 3, 0, false},
-                                       {kHero, kSecond, 3, 0, false},
+                                       {kHero, kSecond, 3, 0, false, false},
                                        {kFirst, kHero, 20, 0, false}};
     EXPECT_EQ(collect<Hit>(update), expected);
     EXPECT_EQ(battle.state().outcome, Outcome::Ongoing);
@@ -125,7 +125,7 @@ TEST(Resolution, ChildReactionsFinishBeforeSiblingAndKeepOwnDamageAttribution)
     const Update update = battle.submit(Play{kHero, kCard});
     ASSERT_EQ(update.error, Error::None);
     const std::vector<Hit> expected = {{kHero, kFirst, 2, 0, false},
-                                       {kHero, kSecond, 2, 0, false},
+                                       {kHero, kSecond, 2, 0, false, false},
                                        {kFirst, kHero, 1, 0, false},
                                        {kHero, kFirst, 3, 0, false},
                                        {kSecond, kHero, 1, 0, false},
@@ -167,7 +167,7 @@ TEST(Resolution, EachWaveChecksForRevivedAndRemovedTargets)
     const Update update = battle.submit(Play{kHero, kCard});
     ASSERT_EQ(update.error, Error::None);
     const std::vector<Hit> expected = {{kHero, kFirst, 1, 0, false},
-                                       {kHero, kSecond, 2, 0, false},
+                                       {kHero, kSecond, 2, 0, false, false},
                                        {kHero, kFirst, 4, 0, false}};
     EXPECT_EQ(collect<Hit>(update), expected);
     EXPECT_EQ(collect<Revived>(update), std::vector<Revived>{{kFirst}});

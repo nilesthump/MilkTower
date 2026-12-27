@@ -1,6 +1,6 @@
 # 内容声明与执行契约
 
-当前已实现战斗卡牌 JSON v1，样例见[基础牌](../../content/cards/base.json)和[三张混合牌](../../content/cards/mixed.json)。另有[爬塔用牌](../../content/cards/trail.json)和[分层地图](../../content/tower.json)。剧情事件、通用能力及资源包兼容性仍为目标设计。
+当前已实现战斗卡牌 JSON v1，样例见[基础牌](../../content/cards/base.json)和[三张混合牌](../../content/cards/mixed.json)。另有[爬塔用牌](../../content/cards/trail.json)和[分层地图](../../content/tower.json)。技能、主动遗物和药水可复用同一组效果。
 
 [决策 001～013](../adr/gameplay.md) · [战斗](../architecture/battle.md) · [地图](../architecture/adventure.md) · [内容兼容性](../architecture/recovery.md)
 
@@ -38,29 +38,129 @@
 | `shield` | `count` | 给本人增加按次护盾 |
 | `heal` | `amount` | 给本人回复，受生命上限限制 |
 | `gainEnergy` | `amount` | `team` 默认 false，true 时给全体存活角色各回费 |
-| `attack` | `amount` | `hits` 默认 1，范围 1 到 64。目标 `target` 默认 `selected`，群攻用 `allEnemies` |
+| `attack` | `amount` | `hits` 默认 1，范围 1 到 64。目标 `target` 默认 `selected`，群攻用 `allEnemies`，随机单体用 `randomEnemy` |
 | `drain` | `from` | 按引用攻击的实际扣血总量回复本人 |
 | `killReward` | `from`、`amount` | 引用攻击至少直接击杀一个目标时回费一次 |
+| `repeat` | `count`、`steps` | 在加载时展开 1 到 16 次，最多三层。每次有独立的步骤名作用域 |
 
-`from` 只可指向本牌前面的具名攻击。解释器在加载时把名字变成步骤下标，运行时读取对应结果。所有单体攻击共用本次选择的目标。按顺序执行到首个攻击前暂停，余下部分统一排队。新增效果原语或改变调度语义需要先扩展 C++ 内核。
+`randomEnemy` 在结算时从存活的敌人中等概率选择一个，玩家无需指定目标。默认每段重新取样，`batch` 为 `combined` 时整批共用一个目标。随机进度独立于抽牌，随战场保存。候选结算失败时一起回滚。
 
-除定义 ID 外，整数使用有符号 32 位范围。`count` 和 `amount` 为正整数，攻击的 `amount` 也允许为零。文本非空，最多 128 个 UTF-8 字节，不含控制字符。未知字段、重复键、跨牌或未来结果引用会使整次加载失败。
+`drain` 和 `killReward` 的 `from` 只可指向本牌可见的早先攻击。循环内可读外层结果，循环外不能读取某次迭代里的名字。展开后的步骤仍受总数和攻击段数限制。
+
+### 能力、执行阶段和条件
+
+顶层 `kind` 默认 `card`。`skill`、`potion` 和 `relic` 分别表示技能、药水与主动遗物。把对应定义 ID 放入起始牌组后，战斗开始时这些主动项直接进入手牌区，不占普通牌的抽牌数量。它们与卡牌共用实例 ID、费用、选目标及结束回合检查。回合结束不会弃置未使用的主动项，用过的实例进入本场消耗区。现有定义没有跨遭遇消耗次数。
+
+普通步骤可声明 `phase`。默认 `auto` 按顺序执行，到首个攻击或显式 `delayed` 步骤时暂停，余下步骤进入同一条延迟动作。`immediate` 只能用于暂停前的功能步骤。即时步骤已经执行时，即便后面的攻击目标失效，也不会返还动作及费用。
+
+可选的 `when` 对象控制一个步骤是否执行。未满足条件会记录跳过，之后的独立步骤仍可继续。
+
+| `when.type` | `when.from` | 满足条件时 |
+| --- | --- | --- |
+| `wounded`、`shielded` | 不填写 | 来源生命未满、来源拥有抵挡次数 |
+| `applied` | 先前任意具名步骤 | 该步已执行，包括被护盾抵挡的攻击 |
+| `damaged`、`killed`、`targetLost` | 先前具名攻击 | 直接扣血、直接击杀、整步目标失效 |
+| `drawn`、`restored` | 先前抽牌、治疗或吸血 | 确实抽到牌、确实回复生命 |
+
+下例在攻击前立即获得护盾，随后对所有敌人攻击两波，每波只在直接扣血时给自己回复一点生命。
+
+```json
+{
+  "id": 302,
+  "name": "双生草",
+  "kind": "relic",
+  "cost": 0,
+  "steps": [
+    { "type": "shield", "count": 1, "phase": "immediate" },
+    {
+      "type": "repeat",
+      "count": 2,
+      "steps": [
+        { "type": "attack", "target": "allEnemies", "id": "wave", "amount": 2 },
+        { "type": "heal", "amount": 1, "when": { "type": "damaged", "from": "wave" } }
+      ]
+    }
+  ]
+}
+```
+
+### 目标失效、来源和批次
+
+顶层 `targetLoss` 默认 `refund`。原目标已死亡时，攻击记为目标失效。仅在动作没有执行任何有效步骤时返还实例及所付费用。`consume` 不返还，`retarget` 改选在场的首个有效目标，找不到时按默认规则返还。多段攻击中已命中过的部分仍计为有效执行。
+
+| 攻击字段 | 可选值 | 含义 |
+| --- | --- | --- |
+| `source` | `requireAlive`、`requireDead`、`persistAfterDeath` | 默认仅存活时执行。后两种分别用于死亡后才生效、死亡后仍可生效的攻击 |
+| `batch` | `perWave`、`perTarget`、`combined` | 默认每波群攻同批，波间结算反应。后两种分别按每个命中单独结算、全部段数共享一批 |
+| `order` | 1 到 64 个互异的正 32 位敌人实例 ID | 列出的在场目标优先，其余按逻辑战位排序。显示位置不参与选择 |
+
+
+除定义及敌人实例 ID 外，整数使用有符号 32 位范围。`count` 和 `amount` 为正整数，攻击的 `amount` 也允许为零。文本非空，最多 128 个 UTF-8 字节，不含控制字符。未知字段、重复键、跨牌或未来结果引用会使整次加载失败。
 
 [目录加载器](../../modules/content/include/milk/content/RuleCatalog.hpp) 只扫描指定目录第一层的普通 `.json` 文件，最多 128 个文件、1024 张牌，单文件上限 1 MiB、合计 8 MiB。每张牌最多 64 步、合计 256 段攻击。格式和内容有误时返回文件、字段位置与原因，保留上一版可用目录。当前命令行每次启动显式加载，战斗中不监听文件。调用方重新加载成功后，新局可使用新目录，旧局继续使用已有定义。
 
-## 单机爬塔文件 v1
+## 地图与模式文件
 
-图形客户端启动时从 `content/cards/` 读取全体可用牌，按 `content/tower.json` 的 `deck` 列表发放起始牌。相同定义 ID 可重复出现，每份获得独立的实例 ID。新增定义可出现在战后奖励里。要确保第一战就携带某张牌，把定义 ID 加入 `deck`。Windows 编辑后需重启客户端，Android 使用 APK 内的规则。界面字体只覆盖内置文字和部分常用字，新增名称可能需要扩充字体。
+[正式地图](../../content/tower.json)使用 `schemaVersion: 2`，一次声明章节模板、模式、难度、牌组、遭遇池和节点选项。单机和局域网共用这份内容。[四层兼容样例](../../tests/lan/TowerV1.json)仍使用版本 1，采用固定道路与敌群、房主选路，不含新版模式、生成器和交互地点。
 
-| 字段 | 作用 |
+[装配器](../../apps/game/TowerFile.cpp)检查文件大小、重复键、未知字段、数值范围与引用。[Run](../../modules/application/src/Run.cpp)结合本局种子、角色和控制关系校验语义，生成可玩地图。地图文件上限 64 KiB，楼层数 2 至 5，每层 1 至 2 个地点。客户端启动时读取内容，正在运行的对局保留既有定义。
+
+| 公共字段 | 约束和用途 |
 | --- | --- |
-| `schemaVersion`、`maxHealth`、`energy`、`handSize` | 版本固定为 1，生命上限、每回合起始能量、每次补牌张数 |
-| `entries`、`floors` | 所有首层节点 ID、2 至 5 个楼层，每层 1 至 2 个地点，所有地点必须从入口可达 |
-| `id`、`name`、`kind`、`next` | 地点正整数 ID、显示名称、类型、下一层可选地点。首领是最后一层的终点 |
-| `battle`、`boss` | `enemies` 里有 1 至 2 个敌人，声明 `health`、`attack` 和可选 `defense` |
-| `rest` | 按 `heal` 恢复生命，最高不超过上限，随后返回选路界面 |
+| `maxHealth`、`energy`、`handSize` | 每名角色生命上限、每回合起始费用与补牌张数。手牌数为 1 至 10 |
+| `deck` | 1 至 100 个已注册定义 ID，可重复。每位角色获得独立牌组，每份牌都有全局唯一实例 ID。普通战后奖励仅从卡牌定义抽取 |
+| `entries`、`floors` | 入口恰好覆盖首层。所有地点从入口可达，所有路径能抵达终点 |
+| `id`、`name`、`kind`、`next` | 正整数地点 ID、最多 24 个 UTF-8 字节的显示名、类型、下一层的合法目标 ID。版本 2 从允许的道路中生成实际路线 |
+| `rest` | `heal` 为正整数。全队立即回复，最多到各自生命上限 |
+| `battle`、`boss` | 固定 `enemies` 或版本 2 的 `encounters` 池，二者只选一个。首领只能位于末层且没有出边 |
 
-[地图装配器](../../apps/game/TowerFile.cpp)在启动时检查楼层和引用，[会话](../../modules/application/src/Run.cpp)检查整张有向图及可能的战斗。图形版使用固定拓扑。每局种子分别派生各节点的洗牌流和奖励流，不随查看牌堆或切换弹窗而推进。
+### 章节和随机流
+
+`stage` 中的 `chapter`、`templateId` 及 `algorithm` 参与种子派生。当前算法版本为 1。每一层将按 ID 排序的地点作为稳定槽位，保留主路并采样额外的允许边。随后对 `shuffleFloors` 指定的楼层重新分配地点，楼层编号从 1 开始。类型、名称、遭遇、选项和规模覆盖一起移动，地点 ID 与道路留在槽位。
+
+`requirements` 各项用 `kind` 和 `minimum` 表示某类地点的最少出现次数。`everyPath` 为 true 时所有路径必须满足，为 false 时至少一条满足。可选的 `preferred: true` 表示软偏好。最多按 `maxAttempts` 尝试 1 至 64 次，优先选符合全部硬约束且未满足偏好最少的候选。硬约束无法满足时拒绝开局。算法、存档和复现边界见[爬塔流程](../architecture/adventure.md)。
+
+### 模式与决策
+
+| 位置 | 含义 |
+| --- | --- |
+| `mode.minParticipants`、`maxParticipants` | 开局实际参与者范围。正式图为 1 至 2 人 |
+| `mode.minCharacters`、`maxCharacters` | 开局角色数范围。正式图为 1 至 5 个。角色数用于匹配难度档位，一人可控制多个角色 |
+| `mode.allowDuplicates`、`avatarCount` | 是否允许相同角色形象，角色定义总数。重复的形象仍拥有不同的战位与资源 |
+| `mode.startingGold`、`teamGold` | 每位角色初始金币与队伍共享金币 |
+| `mode.transfers` | `betweenCharacters` 允许赠送给另一角色，`deposit` 允许个人存入队伍，`withdraw` 允许角色从队伍提取给自己。三项均为布尔值，各自默认关闭，正式图全部开启 |
+| `mode.route` | 路线决策策略。正式图按实际操作者计票，票数并列时优先采用房主所投的并列选项 |
+
+路线与剧情共用表决结构。`method` 可取 `host`、`plurality`、`unanimous`，分别为房主决定、最高票、全体一致。`unit` 可取 `participant` 或 `character`。`tie` 为 `lowestId` 或 `host`。可选 `weights` 的长度与所用单位的模式上限一致，按从 0 开始的编号索引。第一项必须为正，其余项可用 0 排除该主体。不声明时各主体等权。全体一致表决出现分歧时重新选择。多人开局或重新分配控制权时，路线与每个剧情段必须保留至少一个合格主体。若只剩一人接管，按参与者表决的地点由该操作者决定。
+
+### 敌群和规模
+
+`enemies` 为 1 至 2 个敌人，含 `health`、`attack` 和可选的 `defense`。可选 `reactions` 数组的每项包含 `kind`（`counter` 或 `death`）、`remaining`（剩余触发次数）和 `amount`（伤害量）。`stage` 与 `priority` 缺省为 0。反应次数留在本场战斗中。
+
+`when` 默认为 `always`，还可选择 `damaged`（本次实际失去生命）、`wounded`（当前生命低于上限）、`shielded`（当前仍有护盾）。`effect` 默认为反击来袭者的 `damage`，也可用 `summon` 将己方另一个已倒下战位的生命补到指定值，上限为该战位生命上限。`counter` 还允许对自己发动 `heal` 或 `shield`，分别为回复生命与增加护盾。
+
+`encounters` 最多 16 项。每项声明唯一的正整数 `id` 和 `enemies`，可加 `minCharacters` 与 `maxHealthPercent`。首次进入时，开局角色数达到下限且全队剩余生命占比不超过上限的条目进入候选集。生命占比用总生命除以总上限，比较时用整数交叉相乘。必须保留一个无条件候选。
+
+全局 `scale` 按 `characters` 从 1 开始严格递增。选择不超过开局角色数的最高档。节点的同名字段会完全覆盖全局表。各档声明 `healthPercent`、`attackPercent`、`enemyLimit` 和 `rewardCount`。生命与攻击向上取整，只保留原顺序前若干个敌人。奖励候选数为 1 至 3，受可用定义数限制。接管不会再次缩放。
+
+### 商店与剧情
+
+`shop` 与 `story` 有 `options` 列表。每个地点至少保留一个不限制角色或参与者数量的选项。不指定 `offerCount` 时展示全部合格选项，最多 3 个。指定后可从最多 16 项中抽取 1 至 3 项。首次进入时按实际参与者与角色数量过滤，保留当时的价格和结果。
+
+| 选项字段 | 约束和用途 |
+| --- | --- |
+| `id`、`name` | 地点内唯一正整数和显示名。操作编号 0 留给跳过 |
+| `owner`、`price`、`gold` | 从 `personal`（默认）或 `team` 支付与获得金币。默认金额为 0 |
+| `stock` | 一批独立提交允许的最大购买数，缺省或 0 为不限 |
+| `card`、`heal` | 向对应角色永久牌组增加一份已有定义，或回复指定生命。二者可同时使用 |
+| `minCharacters`、`minParticipants` | 最少角色数和实际参与者数，缺省均为 1 |
+| `next` | 剧情选项的下一段编号，省略或 0 表示结束该地点。地点自身的 `next` 列表仍表示地图道路 |
+
+商店可声明 `refresh`，包含正数 `price`、支付者 `owner`（`personal` 或 `team`）和刷新次数上限 `limit`（1 至 16）。此时必须指定 `offerCount`，并提供更多候选商品。刷新从首次揭示时保留的合格候选中重新抽取，至少出现一件新商品。有人已确认、本次没有替代商品、次数已满或余额不足时，拒绝操作且不扣款。
+
+剧情可在 `branches` 中声明至多 16 个后续段，每段有正整数 `id`、`name`、1 至 3 个 `options` 和可选的 `decision`。入口段编号为 0。所有跳转只允许指向更大的已声明段编号，每段必须从入口可达。没有 `decision` 的段由各角色独立选择，进入同一后续段才可统一提交。正式图的“饮下泉水”选项进入第 10 段“星露回声”，“拾起星露”结算后直接回到地图。
+
+商店及缺省剧情允许角色分别选择。剧情可声明 `decision` 表决策略，所有角色采用共同结果，队伍金币只结算一次。独立选择按同一份初始余额与库存校验。超支或超卖时整批退回，不发牌也不扣钱。例子见[规则验收](../gameplay/README.md)。
 
 ## 从编译期流程到运行时数据
 

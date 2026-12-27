@@ -1,6 +1,8 @@
 #include "milk/application/Room.hpp"
 
+#include "milk/ports/Fields.hpp"
 #include <algorithm>
+#include <random>
 #include <utility>
 
 namespace milk::application
@@ -18,6 +20,12 @@ std::uint64_t window(const Run& run)
     // 同一轮内的独立选择可以交错到达。全局版本不能充当这两个动作的前置条件。
     const auto& state = run.state();
     std::uint64_t value = state.path.size() * 8 + static_cast<unsigned>(state.phase);
+    if (state.phase == RunPhase::Shop || state.phase == RunPhase::Story)
+    {
+        const auto* node = run.findNode(state.path.back());
+        value = value * 1099511628211ULL +
+                (state.phase == RunPhase::Shop ? node->refreshCount : node->storyStep);
+    }
     if (state.phase == RunPhase::Battle)
     {
         value = value * 1099511628211ULL + run.battleState()->window;
@@ -30,7 +38,25 @@ bool allowed(const Run& run, std::size_t seat, Intent action)
     switch (action.choice)
     {
         case Choice::Route:
-            return seat == 0 && !action.target && run.state().phase == RunPhase::Map;
+            return !action.target && run.state().phase == RunPhase::Map;
+        case Choice::Refresh:
+            return run.state().phase == RunPhase::Shop;
+        case Choice::Choose:
+        case Choice::ConfirmOption:
+        case Choice::UndoOption:
+            return run.state().phase == RunPhase::Story || run.state().phase == RunPhase::Shop;
+        case Choice::GiveGold:
+        case Choice::Deposit:
+        case Choice::Withdraw:
+            return run.state().phase == RunPhase::Map && action.object && action.object <= 1000000;
+        case Choice::Assign:
+            return seat == 0;
+        case Choice::Timeout:
+            return !seat && run.state().phase == RunPhase::Battle &&
+                   run.battleState()->phase == battle::Phase::Grace;
+        case Choice::EndAll:
+            return run.state().phase == RunPhase::Battle &&
+                   run.battleState()->phase == battle::Phase::Choosing;
         case Choice::Take:
         case Choice::Skip:
             return !action.target && run.state().phase == RunPhase::Reward &&
@@ -57,13 +83,30 @@ Room::Room(ports::Channel channel)
 {
 }
 
+void Room::setClock(Clock clock)
+{
+    mClock = std::move(clock);
+}
+std::chrono::steady_clock::time_point Room::now() const
+{
+    return mClock();
+}
 void Room::leave()
 {
     if (mChannel.link)
     {
         mChannel.link->close();
     }
+    auto clock = std::move(mClock);
+    auto art = std::move(mArt);
+    auto save = std::move(mSaveArt);
+    auto saved = std::move(mPackage);
+    auto install = std::move(mInstall);
     *this = Room(std::move(mChannel));
+    mClock = std::move(clock);
+    mArt = std::move(art);
+    mSaveArt = std::move(save);
+    catalog(std::move(saved), std::move(install));
 }
 
 void Room::open()
@@ -83,7 +126,15 @@ void Room::host(std::uint16_t port, std::uint64_t seed, std::uint32_t avatar, st
     {
         return;
     }
-    mSession = seed ? seed : 1;
+    mHost.port = port;
+    mSeed = seed ? seed : 1;
+    // 重开同种子地图也会建立新分支，旧房间的命令和回执不得跨房间复用。
+    std::random_device source;
+    mSession.value = (static_cast<std::uint64_t>(source()) << 32) | source();
+    if (!mSession.value)
+    {
+        mSession.value = 1;
+    }
     mAvatars[0] = avatar;
     mRules = rules;
     mPhase = RoomPhase::Hosting;
@@ -111,11 +162,14 @@ void Room::join(ports::Endpoint endpoint, std::uint32_t avatar, std::uint64_t ru
     mSeat = 1;
     mAvatars[1] = avatar;
     mRules = rules;
+    mHost = endpoint;
     mChannel.link->join(std::move(endpoint));
 }
 
 void Room::lose(std::string reason)
 {
+    mCanResume =
+        (mPhase == RoomPhase::Active || mPhase == RoomPhase::Recovering) && !mTicket.empty();
     mPhase = RoomPhase::Lost;
     mWaiting = false;
     mNotice = std::move(reason);
@@ -127,8 +181,26 @@ void Room::lose(std::string reason)
 
 bool Room::send(Packet packet)
 {
-    if (mChannel.link->send(mChannel.encode(packet)))
+    const auto bytes = mChannel.encode(packet);
+    constexpr std::size_t kChunk = 12000;
+    if (bytes.size() <= kChunk && mChannel.link->send(bytes))
     {
+        return true;
+    }
+    if (bytes.size() > kChunk && bytes.size() <= 512 * 1024)
+    {
+        for (std::size_t pos = 0; pos < bytes.size(); pos += kChunk)
+        {
+            Packet part{Message::Fragment};
+            part.sequence = pos;
+            part.revision = bytes.size();
+            part.payload = bytes.substr(pos, kChunk);
+            if (!mChannel.link->send(mChannel.encode(part)))
+            {
+                lose("发送队列已满");
+                return false;
+            }
+        }
         return true;
     }
     lose("连接已断开");
@@ -139,61 +211,116 @@ void Room::ready()
 {
     if (mPhase == RoomPhase::Lobby && mSeat == 1 && !mReady)
     {
-        mReady = send({Message::Ready, mSession});
+        mReady = send({Message::Ready, mSession.value});
     }
 }
 
-void Room::begin()
+const BranchOrigin& Room::parent() const
 {
-    if (mPhase == RoomPhase::Lobby && !mSeat && mReady && send({Message::Start, mSession}))
+    return mParent;
+}
+void Room::begin(const Run& run, BranchOrigin parent)
+{
+    if (mPhase == RoomPhase::Lobby && !mSeat && mReady)
     {
         mPhase = RoomPhase::Active;
+        mParent = std::move(parent);
+        baseline(run, Message::Start);
     }
 }
-
-void Room::handshake(Packet p)
+void Room::catalog(std::string package, Install install)
 {
-    constexpr unsigned kHeroes = 5;
-    if (p.kind == Message::Incompatible ||
-        ((p.kind == Message::Hello || p.kind == Message::Welcome) && p.checksum != mRules))
+    mPackage = std::move(package);
+    mInstall = std::move(install);
+}
+void Room::acceptGuest(std::uint32_t avatar)
+{
+    mAvatars[1] = avatar;
+    mPhase = RoomPhase::Lobby;
+    Packet welcome{Message::Welcome,
+                   mSession.value,
+                   0,
+                   0,
+                   0,
+                   mRules,
+                   0,
+                   {Choice::Empty, static_cast<unsigned>(mAvatars[0])}};
+    // 重连凭据只存在当前会话内存中，重新建房后必须再次准备。
+    std::random_device random;
+    mTicket = ports::pack(random(), random(), random(), random());
+    welcome.window = mSeed;
+    welcome.payload = mTicket;
+    welcome.flags = 1;
+    send(std::move(welcome));
+}
+void Room::handshake(Packet p, const Mode& mode)
+{
+    const auto kHeroes = mode.avatarCount;
+    if ((p.kind == Message::Hello || p.kind == Message::Welcome) && p.flags != 1)
     {
-        // 双方先交换规则摘要，禁止在内容不同的目录上开始重放。
-        lose("规则或卡牌目录不一致");
+        lose("核心规则版本不兼容");
+        return;
+    }
+    if (mode.minParticipants > 2 || mode.maxParticipants < 2 || mode.maxCharacters < 2)
+    {
+        lose("当前模式不支持双人联机");
         return;
     }
     if (mPhase == RoomPhase::Hosting && p.kind == Message::Hello && p.intent.object < kHeroes &&
         !p.session)
     {
-        mAvatars[1] = p.intent.object;
-        mPhase = RoomPhase::Lobby;
-        send({Message::Welcome,
-              mSession,
-              0,
-              0,
-              0,
-              mRules,
-              0,
-              {Choice::Empty, static_cast<unsigned>(mAvatars[0])}});
+        if (!mode.allowDuplicates && p.intent.object == mAvatars[0])
+        {
+            lose("当前模式不能重复选角");
+            return;
+        }
+        if (!offerContent(p))
+        {
+            lose("规则、卡牌或必要图像不一致");
+        }
+        return;
+    }
+    if (mPhase == RoomPhase::Connecting && p.kind == Message::Rules && p.session)
+    {
+        if (!installContent(p))
+        {
+            lose("无法安装房主的内容包");
+            return;
+        }
+        send({Message::Installed, p.session, 0, 0, 0, mRules});
+        return;
+    }
+    if (mPhase == RoomPhase::Hosting && mInstalling && p.kind == Message::Installed &&
+        p.session == mSession.value && p.checksum == mRules)
+    {
+        acceptGuest(static_cast<unsigned>(mAvatars[1]));
+        return;
+    }
+    if (p.kind == Message::Welcome && p.checksum != mRules)
+    {
+        lose("规则或卡牌目录不一致");
         return;
     }
     if (mPhase == RoomPhase::Connecting && p.kind == Message::Welcome &&
         p.intent.object < kHeroes && p.session)
     {
-        mSession = p.session;
+        if (p.payload.empty() || p.payload.size() > 64)
+        {
+            lose("无效的房间确认");
+            return;
+        }
+        mTicket = p.payload;
+        mSession.value = p.session;
+        mSeed = p.window;
         mAvatars[0] = p.intent.object;
         mPhase = RoomPhase::Lobby;
         return;
     }
-    if (mPhase == RoomPhase::Lobby && p.session == mSession)
+    if (mPhase == RoomPhase::Lobby && p.session == mSession.value)
     {
         if (!mSeat && p.kind == Message::Ready)
         {
             mReady = true;
-            return;
-        }
-        if (mSeat && p.kind == Message::Start && mReady)
-        {
-            mPhase = RoomPhase::Active;
             return;
         }
     }
@@ -204,13 +331,13 @@ bool Room::commit(std::size_t seat, Intent intent, const Apply& apply)
 {
     if (intent.choice == Choice::Confirm)
     {
-        if (mConfirmed[seat])
+        if (mConfirmed[mRequester])
         {
             return false;
         }
-        if (!mConfirmed[1 - seat])
+        if (!mConfirmed[1 - mRequester])
         {
-            mConfirmed[seat] = true;
+            mConfirmed[mRequester] = true;
             return true;
         }
     }
@@ -230,16 +357,54 @@ std::uint64_t Room::checksum(const Run& run) const
 bool Room::authorize(Packet request, const Run& run, const Apply& apply)
 {
     const auto seat = request.seat;
-    const bool accepted = request.window == window(run) && allowed(run, seat, request.intent) &&
-                          commit(seat, request.intent, apply);
+    mRequester = seat;
+    mEvents.clear();
+    const auto phase = run.state().phase;
+    const auto path = run.state().path.size();
+    const auto choice = request.intent.choice;
+    const bool transfer =
+        choice == Choice::GiveGold || choice == Choice::Deposit || choice == Choice::Withdraw;
+    const bool resourceOk =
+        (choice != Choice::Choose && choice != Choice::ConfirmOption &&
+         choice != Choice::UndoOption && choice != Choice::Refresh && !transfer) ||
+        request.resource == mResource.value;
+    const bool accepted =
+        !blocked() && request.window == window(run) && request.epoch == run.controlVersion() &&
+        request.actor < run.seats() && run.controllers()[request.actor] == seat && resourceOk &&
+        allowed(run, seat, request.intent) && commit(request.actor, request.intent, apply);
     if (!accepted && !seat)
     {
         mNotice = "当前操作不可用";
         return false;
     }
     request.kind = accepted ? Message::Commit : Message::Reject;
-    request.revision = accepted ? ++mRevision : mRevision;
+    request.revision = accepted ? ++mRevision.value : mRevision.value;
     request.checksum = checksum(run);
+    if (accepted)
+    {
+        if (transfer)
+        {
+            ++mResource.value;
+        }
+        if ((phase == RunPhase::Shop || phase == RunPhase::Story) &&
+            (run.conflict() || request.window != window(run)))
+        {
+            ++mResource.value;
+        }
+        const auto after = run.state().phase;
+        if (!mPackage.empty() &&
+            ((after == RunPhase::Map && (phase != after || path != run.state().path.size())) ||
+             after == RunPhase::Victory || after == RunPhase::Defeat))
+        {
+            mBarrier = mRevision;
+        }
+        auto current = RunArchive::capture(run);
+        request.payload = ports::pack(RunArchive::encode(current, mBaseline), mEvents);
+        mBaseline = std::move(current);
+        request.flags =
+            (mConfirmed[0] ? 1 : 0) | (mConfirmed[1] ? 2 : 0) | (mBarrier.value ? 4 : 0);
+        request.resource = mResource.value;
+    }
     if (seat)
     {
         mLastReply = request;
@@ -248,46 +413,93 @@ bool Room::authorize(Packet request, const Run& run, const Apply& apply)
     return send(request) && accepted;
 }
 
-bool Room::submit(Intent intent, const Run& run, const Apply& apply)
+bool Room::submit(Intent intent, const Run& run, const Apply& apply, std::size_t actor)
 {
-    if (mPhase != RoomPhase::Active || mWaiting || !allowed(run, mSeat, intent))
+    if (mPhase != RoomPhase::Active || mWaiting || blocked() || !allowed(run, mSeat, intent))
     {
         return false;
     }
     Packet request{Message::Request,
-                   mSession,
+                   mSession.value,
                    0,
-                   mRevision,
+                   mRevision.value,
                    window(run),
                    0,
                    static_cast<unsigned>(mSeat),
                    intent};
+    request.actor = static_cast<std::uint32_t>(actor);
+    request.epoch = run.controlVersion();
+    request.resource = mResource.value;
     if (!mSeat)
     {
         return authorize(request, run, apply);
     }
-    request.sequence = ++mSequence;
+    request.sequence = ++mSequence.value;
     mLastRequest = request;
     mNotice.clear();
     mWaiting = send(request);
     return mWaiting;
 }
 
-void Room::receive(Packet p, const Run& run, const Apply& apply)
+void Room::receive(Packet p, Run& run, const RunSetup& setup, const Apply& apply)
 {
-    if (mPhase != RoomPhase::Active)
+    if (mPhase == RoomPhase::Recovering)
     {
-        handshake(p);
+        if (p.session != mSession.value)
+        {
+            lose("请原队友重新加入");
+            return;
+        }
+        if (!mSeat && p.kind == Message::Resync && p.checksum == mRules && p.payload == mTicket)
+        {
+            mPhase = RoomPhase::Active;
+            mNotice.clear();
+            baseline(run, Message::Baseline);
+        }
+        else if (mSeat && p.kind == Message::Baseline)
+        {
+            replicate(std::move(p), run, setup);
+        }
+        else
+        {
+            lose("无法核对原队友身份");
+        }
         return;
     }
-    if (p.session != mSession)
+    if (mPhase == RoomPhase::Lobby && p.kind == Message::Start && p.session == mSession.value &&
+        mSeat && mReady)
+    {
+        replicate(std::move(p), run, setup);
+        return;
+    }
+    if (mPhase != RoomPhase::Active)
+    {
+        handshake(std::move(p), setup.mode);
+        return;
+    }
+    if (p.session != mSession.value)
     {
         lose("会话不一致");
         return;
     }
     if (!mSeat)
     {
-        if (p.kind != Message::Request || p.seat != 1 || !p.sequence || p.revision > mRevision)
+        if (p.kind == Message::Resync)
+        {
+            baseline(run, Message::Baseline);
+            return;
+        }
+        if (p.kind == Message::Stored && p.revision <= mRevision.value)
+        {
+            if (p.flags == 1 && p.revision == mBarrier.value)
+            {
+                mPeerStored.value = p.revision;
+            }
+            release();
+            return;
+        }
+        if (p.kind != Message::Request || p.seat != 1 || !p.sequence ||
+            p.revision > mRevision.value)
         {
             lose("无效的操作来源");
             return;
@@ -297,56 +509,28 @@ void Room::receive(Packet p, const Run& run, const Apply& apply)
             send(mLastReply);
             return;
         }
-        if (p.sequence != mSequence + 1)
+        if (p.sequence != mSequence.value + 1)
         {
             lose("操作序号不连续");
             return;
         }
         mLastRequest = p;
-        mSequence = p.sequence;
+        mSequence.value = p.sequence;
         authorize(p, run, apply);
         return;
     }
-    if (p.kind != Message::Commit && p.kind != Message::Reject)
+    if (p.kind == Message::Release && p.revision == mBarrier.value)
     {
-        lose("无效的结算消息");
+        mBarrier.value = 0;
         return;
     }
-    if (p.kind == Message::Commit && p.revision <= mRevision)
-    {
-        return;
-    }
-    if (p.seat)
-    {
-        if (!mWaiting || !mLastRequest || p.sequence != mSequence ||
-            p.intent != mLastRequest->intent)
-        {
-            lose("操作确认不匹配");
-            return;
-        }
-        mWaiting = false;
-    }
-    if (p.kind == Message::Reject)
-    {
-        if (!p.seat || p.revision != mRevision || p.checksum != checksum(run))
-        {
-            lose("房间进度不一致");
-            return;
-        }
-        mNotice = "操作已过期，请重新选择";
-        return;
-    }
-    if (p.revision != mRevision + 1 || p.window != window(run) || !allowed(run, p.seat, p.intent) ||
-        !commit(p.seat, p.intent, apply) || p.checksum != checksum(run))
-    {
-        lose("同步校验失败，请重新组队");
-        return;
-    }
-    mNotice.clear();
-    mRevision = p.revision;
+    replicate(std::move(p), run, setup);
 }
-
-bool Room::poll(bool canDeliver, const Run& run, const Apply& apply)
+bool Room::poll(bool canDeliver,
+                Run& run,
+                const RunSetup& setup,
+                const Apply& apply,
+                const std::function<void()>& before)
 {
     if (mPhase == RoomPhase::Offline || mPhase == RoomPhase::Menu || mPhase == RoomPhase::Lost)
     {
@@ -369,45 +553,117 @@ bool Room::poll(bool canDeliver, const Run& run, const Apply& apply)
         mRooms = std::move(current);
         return true;
     }
+    if (mPhase == RoomPhase::Recovering && now() >= mWaitUntil)
+    {
+        lose("等待超时，可以继续等待或接管队伍");
+        return true;
+    }
     if (link.state() == LinkState::Closed || link.state() == LinkState::Failed)
     {
         lose(mPhase == RoomPhase::Hosting ? "端口不可用或对方已退出"
                                           : "连接中断，请检查网络或房间地址");
         return true;
     }
+    if (mPhase == RoomPhase::Hosting && link.local() != mLocal)
+    {
+        mLocal = link.local();
+        return true;
+    }
     if (link.state() != LinkState::Connected)
     {
         return false;
     }
-    if (mPhase == RoomPhase::Connecting && !mHello)
+    if (mPhase == RoomPhase::Recovering && mSeat && !mHello)
     {
         mHello = true;
-        if (!send({Message::Hello,
-                   0,
-                   0,
-                   0,
-                   0,
-                   mRules,
-                   1,
-                   {Choice::Empty, static_cast<unsigned>(mAvatars[1])}}))
+        Packet p{Message::Resync, mSession.value, mSequence.value, mRevision.value, 0, mRules};
+        p.payload = mTicket;
+        if (!send(std::move(p)))
         {
             return true;
         }
     }
-    if (const auto bytes = link.receive())
+    if (mPhase == RoomPhase::Connecting && !mHello)
     {
-        const auto packet = mChannel.decode(*bytes);
+        mHello = true;
+        Packet hello{Message::Hello,
+                     0,
+                     0,
+                     0,
+                     0,
+                     mRules,
+                     1,
+                     {Choice::Empty, static_cast<unsigned>(mAvatars[1])}};
+        hello.flags = 1;
+        hello.resource = mArt ? mArt->missing() : 0;
+        if (!send(std::move(hello)))
+        {
+            return true;
+        }
+    }
+    if (auto bytes = link.receive())
+    {
+        auto packet = mChannel.decode(*bytes);
         if (!packet)
         {
             lose("联机版本不兼容");
             return true;
         }
-        receive(*packet, run, apply);
+        auto p = std::move(*packet);
+        if (p.kind == Message::Fragment)
+        {
+            fragment(p);
+            if (p.kind == Message::Fragment)
+            {
+                return mPhase == RoomPhase::Lost;
+            }
+        }
+        else if (!mParts.empty())
+        {
+            lose("消息分片中断");
+            return true;
+        }
+        if (mPhase == RoomPhase::Active)
+        {
+            before();
+        }
+        receive(std::move(p), run, setup, apply);
         return true;
     }
     return false;
 }
 
+bool Room::canReconnect() const
+{
+    return mPhase == RoomPhase::Lost && mCanResume;
+}
+void Room::stopWaiting()
+{
+    if (mPhase == RoomPhase::Recovering)
+    {
+        lose("已暂停，等待恢复");
+    }
+}
+void Room::reconnect()
+{
+    if (!canReconnect())
+    {
+        return;
+    }
+    mWaitUntil = now() + std::chrono::seconds(30);
+    mPhase = RoomPhase::Recovering;
+    mParts.clear();
+    mHello = false;
+    mCorrecting = false;
+    if (mSeat)
+    {
+        mChannel.link->join(mHost);
+    }
+    else
+    {
+        mChannel.link->host(mHost.port);
+    }
+}
 RoomPhase Room::phase() const
 {
     return mPhase;
@@ -440,9 +696,13 @@ ports::Endpoint Room::local() const
 {
     return mChannel.link ? mChannel.link->local() : ports::Endpoint{};
 }
-std::uint64_t Room::seed() const
+SessionId Room::session() const
 {
     return mSession;
+}
+std::uint64_t Room::seed() const
+{
+    return mSeed;
 }
 std::array<std::size_t, 2> Room::avatars() const
 {

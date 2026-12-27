@@ -22,6 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
@@ -37,13 +38,11 @@ jobs:
           curl.exe -fsSL --retry 3 https://github.com/axmolengine/axslcc/releases/download/v1.14.0/axslcc-1.14.0-win64.zip -o build/tools.zip
           if ((Get-FileHash build/tools.zip).Hash -ne '5ea1ae25517a14a81b578836563837fddcb3feca005581761446f3e75986e828') { throw 'axslcc hash mismatch' }
           Expand-Archive build/tools.zip build/axmol/tools/external/axslcc
-          cmake -S apps/game -B build/client -G "Visual Studio 17 2022" -A x64 "-DAX_ROOT=$PWD/build/axmol"
+          python tools/milk.py build windows --config release --jobs 4 --ci --package
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build build/client --config Release --target MilkTower --parallel 4
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $bin = 'build/client/bin/MilkTower/Release'
-          New-Item -ItemType Directory -Path build/desktop | Out-Null
-          Copy-Item "$bin/MilkTower.exe", "$bin/*.dll", "$bin/assets", "$bin/content", 'build/client/runtime/axslc' build/desktop -Recurse
+          $archive = Get-Item build/packages/*/*/windows-release/*.zip
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath build/desktop
+          Copy-Item build/client/milk-build.json build/desktop/
           foreach ($entry in 'MilkTower.exe','content/tower.json','assets/fonts/Tower.otf','axslc/color_fs') {
             if (!(Test-Path "build/desktop/$entry")) { throw "Missing $entry" }
           }

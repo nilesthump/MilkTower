@@ -233,5 +233,133 @@ TEST_F(LanTransport, RejectsTruncationAndOversizedLengthBeforeDelivery)
         EXPECT_FALSE(host->receive());
     }
 }
+
+// 有意不调用 poll，验证逻辑和画面暂停时网络仍在收发。
+bool waitBackground(auto done)
+{
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    do
+    {
+        if (done())
+        {
+            return true;
+        }
+        std::this_thread::sleep_for(1ms);
+    } while (std::chrono::steady_clock::now() < deadline);
+    return false;
+}
+
+TEST(ThreadedTransport, DiscoveryAndOrderedDeliveryProgressWithoutFrameUpdates)
+{
+    auto host = makeThreadedLink();
+    auto guest = makeThreadedLink();
+    EXPECT_EQ(host->state(), LinkState::Idle);
+    host->host(0);
+    ASSERT_EQ(host->state(), LinkState::Hosting);
+    ASSERT_TRUE(waitBackground(
+        [&]
+        {
+            return host->local().port != 0;
+        }));
+    const Endpoint room{"127.0.0.1", host->local().port};
+    guest->search(room.port);
+    ASSERT_EQ(guest->state(), LinkState::Searching);
+    ASSERT_TRUE(waitBackground(
+        [&]
+        {
+            const auto rooms = guest->rooms();
+            return std::ranges::find(rooms, room) != rooms.end();
+        }));
+    guest->join(room);
+    ASSERT_TRUE(waitBackground(
+        [&]
+        {
+            return host->state() == LinkState::Connected && guest->state() == LinkState::Connected;
+        }));
+    EXPECT_TRUE(guest->rooms().empty());
+    EXPECT_FALSE(host->send({}));
+    EXPECT_FALSE(host->send(std::string(16385, 'x')));
+    ASSERT_TRUE(guest->send(std::string("a\0b", 3)));
+
+    int sent = 0;
+    int delivered = 0;
+    ASSERT_TRUE(waitBackground(
+        [&]
+        {
+            while (sent < 200 && host->send(std::to_string(sent)))
+            {
+                ++sent;
+            }
+            while (const auto frame = guest->receive())
+            {
+                EXPECT_EQ(*frame, std::to_string(delivered));
+                ++delivered;
+            }
+            return delivered == 200;
+        }));
+    EXPECT_EQ(host->receive(), std::string("a\0b", 3));
+    guest->close();
+    EXPECT_EQ(guest->state(), LinkState::Idle);
+    EXPECT_FALSE(guest->receive());
+    EXPECT_TRUE(waitBackground(
+        [&]
+        {
+            return host->state() == LinkState::Closed || host->state() == LinkState::Failed;
+        }));
+}
+
+TEST(ThreadedTransport, PendingRequestsNeverPublishStaleErrorsAfterRestart)
+{
+    auto link = makeThreadedLink();
+    link->join({"invalid", 1});
+    ASSERT_TRUE(waitBackground(
+        [&]
+        {
+            return link->state() == LinkState::Failed;
+        }));
+    for (int i = 0; i < 100; ++i)
+    {
+        link->join({"invalid", 1});
+        link->search(0);
+        link->host(0);
+        EXPECT_EQ(link->state(), LinkState::Hosting);
+        link->close();
+        EXPECT_EQ(link->state(), LinkState::Idle);
+        EXPECT_EQ(link->local().port, 0);
+    }
+    link->host(0);
+    ASSERT_TRUE(waitBackground(
+        [&]
+        {
+            return link->local().port != 0;
+        }));
+    EXPECT_EQ(link->state(), LinkState::Hosting);
+    link->close();
+    link->close();
+    EXPECT_EQ(link->state(), LinkState::Idle);
+}
+
+TEST(ThreadedTransport, DestructionWakesIdleAndActiveWorkers)
+{
+    for (int i = 0; i < 12; ++i)
+    {
+        auto link = makeThreadedLink();
+        link->close();
+        link->host(0);
+        ASSERT_TRUE(waitBackground(
+            [&]
+            {
+                return link->local().port != 0;
+            }));
+        if (i % 2 == 0)
+        {
+            link->close();
+        }
+        else
+        {
+            link->join({"127.0.0.1", link->local().port});
+        }
+    }
+}
 } // namespace
 } // namespace milk::network

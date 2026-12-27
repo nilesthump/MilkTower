@@ -50,9 +50,12 @@ struct Describe
 {
     std::ostream& out;
 
-    void operator()(Attack effect) const
+    void operator()(const Attack& effect) const
     {
-        out << (effect.target == Target::Selected ? "单体" : "全体") << effect.amount << "伤害";
+        out << (effect.target == Target::Selected      ? "单体"
+                : effect.target == Target::RandomEnemy ? "随机"
+                                                       : "全体")
+            << effect.amount << "伤害";
         if (effect.hits > 1)
         {
             out << "×" << effect.hits;

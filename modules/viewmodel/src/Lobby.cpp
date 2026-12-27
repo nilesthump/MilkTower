@@ -163,7 +163,7 @@ void Game::drawLan(Screen& s) const
     if (menu)
     {
         text(s, {195, 148, 890, 42}, "选择角色，与同一网络的队友一起爬塔", 24);
-        for (std::size_t i = 0; i < kHeroes.size(); ++i)
+        for (std::size_t i = 0; i < mSetup.mode.avatarCount; ++i)
         {
             const int x = 225 + static_cast<int>(i) * 168;
             const Rect tile{x, 224, 154, 190};
@@ -177,16 +177,58 @@ void Game::drawLan(Screen& s) const
         button(s, {658, 472, 356, 75}, "加入房间", Action::Search, kMint);
         text(s,
              {202, 567, 876, 54},
-             "房主选路  ·  各自出牌  ·  共同结算  ·  独立选奖",
+             "共同选路  ·  各自出牌  ·  共同结算  ·  独立选奖",
              20,
              0xbeb7ed);
         return;
     }
+    if (phase == RoomPhase::Recovering)
+    {
+        text(s,
+             {224, 236, 832, 81},
+             mRoom.seat() ? "正在重连房主" : "等待原队友重新连接",
+             32,
+             kGold);
+        text(s, {224, 342, 832, 65}, "本局已暂停，30 秒内可直接恢复进度", 23);
+        button(s, {442, 480, 396, 74}, "暂停等待", Action::RoomBack, kMint);
+        return;
+    }
     if (lost)
     {
-        text(s, {200, 216, 880, 73}, "房间已关闭", 35, kGold);
-        text(s, {220, 306, 840, 84}, mRoom.notice());
-        button(s, {444, 467, 392, 74}, "重新组队", Action::Lan, kMint);
+        text(s, {200, 216, 880, 73}, "联机已暂停", 35, kGold);
+        if (mProgress.savingExit())
+        {
+            s.buttons.clear();
+            const auto failed = !mProgress.error().empty();
+            text(s, {218, 306, 844, 86}, failed ? mProgress.error() : "正在保存本次远征");
+            if (failed)
+            {
+                button(s, {460, 465, 360, 66}, "重试", Action::RetrySave, kGold);
+            }
+            return;
+        }
+        text(s, {220, 296, 840, 84}, mRoom.notice());
+        if (mRoom.canReconnect() && mLoader)
+        {
+            button(s, {460, 553, 360, 60}, "保存并退出", Action::SaveAndExit, kSlate);
+        }
+        if (mRoom.canReconnect())
+        {
+            button(s,
+                   {351, 382, 578, 62},
+                   mRoom.seat() ? "重连房主" : "等待原队友重连",
+                   Action::Reconnect,
+                   kMint);
+        }
+        if (mRun.seats() > 1)
+        {
+            button(s, {249, 460, 361, 73}, "接管全部角色", Action::TakeOver, kMint);
+            button(s, {668, 460, 361, 73}, "另开房间", Action::Rehost, kGold);
+        }
+        else
+        {
+            button(s, {444, 467, 392, 74}, "重新组队", Action::Lan, kMint);
+        }
         return;
     }
     if (phase == RoomPhase::Hosting || phase == RoomPhase::Connecting)
@@ -199,8 +241,9 @@ void Game::drawLan(Screen& s) const
         {
             text(s,
                  {582, 298, 460, 57},
-                 endpoint.ip.empty() ? "端口 " + std::to_string(endpoint.port)
-                                     : endpoint.ip + " : " + std::to_string(endpoint.port),
+                 endpoint.ip.empty()
+                     ? "端口 " + std::to_string(endpoint.port ? endpoint.port : kPort)
+                     : endpoint.ip + " : " + std::to_string(endpoint.port ? endpoint.port : kPort),
                  26,
                  kMint);
             text(s, {580, 355, 464, 78}, "请队友点击「加入房间」\n或输入本机的局域网地址", 20);
@@ -228,29 +271,96 @@ void Game::drawLan(Screen& s) const
     }
 }
 
+void Game::drawWallet(Screen& s) const
+{
+    using std::to_string;
+    const auto& policy = mSetup.mode.transfers;
+    text(s, {153, 101, 974, 60}, "金币  ·  " + std::string(kHeroes[mHeroIndex].name), 32, kGold);
+    text(s,
+         {211, 164, 858, 49},
+         "个人  " + to_string(localState().gold) + "      队伍  " + to_string(mRun.teamGold()),
+         25,
+         kMint);
+    if (!mWaiting)
+    {
+        if (policy.deposit && localState().gold)
+        {
+            button(s, {303, 232, 324, 59}, "存入队伍  1", Action::Deposit, kMint);
+        }
+        if (policy.withdraw && mRun.teamGold())
+        {
+            button(s, {655, 232, 324, 59}, "从队伍取出  1", Action::Withdraw, kGold);
+        }
+        if (policy.betweenCharacters && localState().gold > 0)
+        {
+            int y = 318;
+            for (std::size_t i = 0; i < mRun.seats(); ++i)
+            {
+                if (i == mSeat)
+                {
+                    continue;
+                }
+                button(s,
+                       {361, y, 558, 53},
+                       "交给  " + to_string(i + 1) + "  " + kHeroes[mAvatars[i]].name + "     1",
+                       Action::GiveGold,
+                       kSlate,
+                       static_cast<unsigned>(i));
+                y += 61;
+            }
+        }
+    }
+    button(s, {510, 605, 260, 63}, "返回", Action::Close, kMint);
+}
+
 void Game::lobbyButton(Button button)
 {
+    if (button.action == Action::Lan &&
+        (mSetup.mode.maxParticipants < 2 || mSetup.mode.maxCharacters < 2))
+    {
+        return;
+    }
     const auto hero = static_cast<unsigned>(mHeroIndex);
     mLobbyError.clear();
     switch (button.action)
     {
+        case Action::SaveAndExit:
+            mProgress.saveForExit();
+            break;
+        case Action::Reconnect:
+            mRoom.reconnect();
+            break;
+        case Action::TakeOver:
+            mRoom.leave();
+            (void)mRun.assign(std::vector<std::size_t>(mRun.seats(), 0));
+            mPartySize = mRun.seats();
+            focusSeat(0);
+            mProgress.takeOver();
+            break;
+        case Action::Rehost:
+            mContinuing = true;
+            mRoom.host(kPort, ++mSetup.seed, hero, application::rulesChecksum(mSetup));
+            break;
         case Action::Lan:
-            if (mRun.seats() > 1)
+            connectCatalog();
+            if (mRoom.phase() == RoomPhase::Lost)
             {
                 resetSolo();
             }
             mRoom.open();
             break;
         case Action::ChooseHero:
-            if (button.id < kHeroes.size())
+            if (button.id < mSetup.mode.avatarCount)
             {
                 mHeroIndex = button.id;
             }
             break;
         case Action::Host:
+            connectCatalog();
             mRoom.host(kPort, ++mSetup.seed, hero, application::rulesChecksum(mSetup));
             break;
         case Action::Search:
+            connectCatalog();
             mAddress.clear();
             mPage = 0;
             mRoom.search(kPort);
@@ -296,9 +406,37 @@ void Game::lobbyButton(Button button)
             mRoom.ready();
             break;
         case Action::Begin:
-            mRoom.begin();
+            if (!mContinuing)
+            {
+                startParty(true);
+            }
+            else
+            {
+                auto owners = mRun.controllers();
+                for (std::size_t i = 0; i < owners.size(); ++i)
+                {
+                    owners[i] = i % 2;
+                }
+                (void)mRun.assign(std::move(owners));
+            }
+            mRoom.begin(mRun, mContinuing ? mProgress.origin() : application::BranchOrigin{});
+            mContinuing = false;
             break;
         case Action::RoomBack:
+            if (mProgress.savingExit())
+            {
+                break;
+            }
+            if (mRoom.phase() == RoomPhase::Recovering)
+            {
+                mRoom.stopWaiting();
+                break;
+            }
+            if (mSetup.mode.minParticipants > 1)
+            {
+                mRoom.open();
+                break;
+            }
             if (mRoom.phase() == RoomPhase::Lost || mRoom.phase() == RoomPhase::Menu)
             {
                 if (mRun.seats() > 1)

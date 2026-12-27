@@ -280,5 +280,84 @@ TEST_F(CatalogTest, RejectsUnsupportedStepsAndInvalidReferences)
         EXPECT_FALSE(mLoader.current());
     }
 }
+
+TEST_F(CatalogTest, RandomEnemyCompilesWithoutAPlayerSelectedTarget)
+{
+    writeFile("random.json",
+              cardWith(R"({"type":"attack","amount":1,"target":"randomEnemy","hits":3})"));
+    ASSERT_FALSE(mLoader.reload(mRoot));
+    const auto catalog = mLoader.current();
+    ASSERT_NE(catalog, nullptr);
+    EXPECT_FALSE(catalog->requiresTarget(kStrike));
+    const auto* card = catalog->find(kStrike);
+    ASSERT_NE(card, nullptr);
+    EXPECT_EQ(std::get<Attack>(card->steps.at(0)).target, Target::RandomEnemy);
+}
+
+TEST_F(CatalogTest, ExpandsBoundedResultsAndRunsWithNoNewCppEffects)
+{
+    writeFile("abilities.json", R"({
+        "schemaVersion":1,"cards":[{
+          "id":9,"cost":0,"name":"双生草","kind":"relic","targetLoss":"retarget",
+          "steps":[
+            {"type":"shield","count":1,"phase":"immediate"},
+            {"type":"repeat","count":2,"steps":[
+              {"type":"attack","id":"hit","amount":2,"hits":2,"phase":"delayed",
+               "source":"requireAlive","batch":"combined","order":[3,2]},
+              {"type":"heal","amount":2,"when":{"type":"damaged","from":"hit"}}
+            ]}
+          ]
+        }]
+    })");
+    const auto error = mLoader.reload(mRoot);
+    ASSERT_FALSE(error) << (error ? error->message : "");
+    const auto& ability = *mLoader.current()->find(kStrike);
+    EXPECT_EQ(ability.kind, ActionKind::Relic);
+    EXPECT_EQ(ability.targetLoss, TargetLoss::Retarget);
+    ASSERT_EQ(ability.rules.size(), 5U);
+    EXPECT_EQ(ability.rules[2].from, 1U);
+    EXPECT_EQ(ability.rules[4].from, 3U);
+    EXPECT_EQ(std::get<Attack>(ability.steps[3]).batch, BatchMode::Combined);
+    Character hero{CharacterId{1}};
+    hero.body.health = 10;
+    hero.energy = 0;
+    hero.drawPile = {{CardId{12}, kStrike}};
+    Battle battle = std::get<Battle>(Battle::create({{ability}, {hero}, {Enemy{EnemyId{2}}}}));
+    ASSERT_TRUE(battle.submit(Play{hero.id, CardId{12}, EnemyId{2}}).accepted);
+    EXPECT_EQ(battle.state().characters.front().body.health, 14);
+    EXPECT_EQ(battle.state().characters.front().body.shields, 1);
+    EXPECT_EQ(battle.state().characters.front().exhausted.size(), 1U);
+    EXPECT_EQ(battle.state().enemies.front().body.health, 12);
+}
+
+TEST_F(CatalogTest, RejectsEscapedReferencesAndIncompatibleStepPhases)
+{
+    writeFile("base.json", kBase);
+    ASSERT_FALSE(mLoader.reload(mRoot));
+    const auto current = mLoader.current();
+    for (
+        const auto* steps :
+        {R"({"type":"repeat","count":0,"steps":[{"type":"heal","amount":1}]})",
+         R"({"type":"repeat","count":16,"steps":[{"type":"repeat","count":5,"steps":[{"type":"draw","count":1}]}]})",
+         R"({"type":"repeat","count":5,"steps":[{"type":"attack","amount":1,"hits":64}]})",
+         R"({"type":"repeat","count":2,"steps":[{"type":"attack","id":"a","amount":1}]},{"type":"drain","from":"a"})",
+         R"({"type":"attack","amount":1,"phase":"immediate"})",
+         R"({"type":"heal","amount":1,"phase":"delayed"},{"type":"draw","count":1,"phase":"immediate"})",
+         R"({"type":"attack","amount":1,"source":"unknown"})",
+         R"({"type":"attack","amount":1,"batch":"unsupported"})",
+         R"({"type":"attack","amount":1,"order":[2,2]})",
+         R"({"type":"attack","amount":1,"order":[-1]})",
+         R"({"type":"heal","amount":1,"when":{"type":"killed","from":"future"}})",
+         R"({"type":"shield","count":1,"id":"a"},{"type":"draw","count":2,"when":{"type":"damaged","from":"a"}})",
+         R"({"type":"attack","amount":2,"when":{"type":"wounded","from":"a"}})"})
+    {
+        SCOPED_TRACE(steps);
+        writeFile("base.json", cardWith(steps));
+        const auto error = mLoader.reload(mRoot);
+        ASSERT_TRUE(error);
+        EXPECT_NE(error->field.find("steps"), std::string::npos);
+        EXPECT_EQ(current, mLoader.current());
+    }
+}
 } // namespace
 } // namespace milk::content

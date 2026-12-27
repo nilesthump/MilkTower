@@ -1,0 +1,3 @@
+milk.saveschema.Envelope.run_id max_size:129
+milk.saveschema.Envelope.checkpoint_id max_size:193
+milk.saveschema.Envelope.content_digest max_size:17

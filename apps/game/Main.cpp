@@ -1,10 +1,13 @@
+#include "CompatibilityArt.hpp"
+#include "Package.hpp"
 #include "TowerFile.hpp"
+#include "milk/storage/Store.hpp"
 
 #include "milk/application/Run.hpp"
 #include "milk/content/RuleCatalog.hpp"
 #include "milk/network/Channel.hpp"
 #include "milk/presentation/Scene.hpp"
-#include "milk/viewmodel/Game.hpp"
+#include "milk/viewmodel/Client.hpp"
 
 #include "axmol.h"
 
@@ -26,7 +29,7 @@ namespace milk::game
 {
 namespace
 {
-std::shared_ptr<viewmodel::Game> start(ax::FileUtils& files)
+std::shared_ptr<viewmodel::Client> start(ax::FileUtils& files)
 {
 #if defined(__ANDROID__)
     const auto path = std::filesystem::path(files.getWritablePath()) / "content";
@@ -55,9 +58,18 @@ std::shared_ptr<viewmodel::Game> start(ax::FileUtils& files)
     {
         names.emplace(card.id, catalog->name(card.id));
     }
-    return std::make_shared<viewmodel::Game>(std::move(setup),
-                                             std::move(names),
-                                             network::makeChannel());
+    viewmodel::Game session(std::move(setup), std::move(names), network::makeChannel());
+    const auto rootDir = std::filesystem::u8path(files.getWritablePath()) / "MilkTower";
+    std::filesystem::create_directories(rootDir);
+    attachArt(session, rootDir / "portraits-v1.bin");
+    const auto db = (rootDir / "runs.sqlite").u8string();
+    session.attach(std::make_unique<storage::Store>(std::string(db.begin(), db.end())),
+                   bundle(path),
+                   [rootDir](std::string_view data)
+                   {
+                       return loadBundle(data, rootDir / "work");
+                   });
+    return std::make_shared<viewmodel::Client>(std::move(session));
 }
 } // namespace
 
@@ -79,7 +91,7 @@ public:
         }
         director->setStatsDisplay(false);
         view->setDesignResolutionSize(1280, 720, ResolutionPolicy::SHOW_ALL);
-        std::shared_ptr<viewmodel::Game> game;
+        std::shared_ptr<viewmodel::Client> game;
         std::string error;
         try
         {
@@ -89,12 +101,17 @@ public:
         {
             error = problem.what();
         }
+        mClient = game;
         director->runWithScene(presentation::makeScene(std::move(game), std::move(error)));
         return true;
     }
 
     void applicationDidEnterBackground() override
     {
+        if (auto client = mClient.lock())
+        {
+            client->suspend();
+        }
         ax::Director::getInstance()->stopAnimation();
     }
 
@@ -102,6 +119,9 @@ public:
     {
         ax::Director::getInstance()->startAnimation();
     }
+
+private:
+    std::weak_ptr<viewmodel::Client> mClient;
 };
 } // namespace milk::game
 

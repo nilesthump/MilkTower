@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) · [协作规则](../AGENTS.md) · [图册](models/README.md) · [决策索引](adr/README.md) · [验证状态](evidence.md)
 
-第一次阅读建议按[总体架构](architecture.md)、[模块边界](components.md)、[全局审查](review.md)的顺序。后续按具体任务选择专题。
+第一次阅读建议按[总体架构](architecture.md)、[模块边界](components.md)、[全局审查](review.md)的顺序。核对 85 条决策可直接打开[玩法与会话覆盖表](adr/coverage-game.md)和[客户端与工程覆盖表](adr/coverage-engineering.md)。
 
 | 想做的事 | 行为设计 | 需要同步检查 |
 | --- | --- | --- |

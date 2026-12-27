@@ -9,7 +9,7 @@
 
 namespace milk::game
 {
-/// 启动时装配静态分层地图。返回错误时不发布部分楼层，合法路径由 Run 最终校验。
+/// 读取 v1 固定地图或 v2 分层模板。Run 获得实际局种子后生成并校验可玩路径。
 std::variant<application::RunSetup, std::string> loadTower(const std::filesystem::path& file,
                                                            const content::RuleCatalog& catalog);
 } // namespace milk::game

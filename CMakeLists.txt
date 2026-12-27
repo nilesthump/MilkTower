@@ -16,6 +16,7 @@ endfunction()
 add_library(MilkCore STATIC
     modules/core/src/battle/Actions.cpp
     modules/core/src/battle/Battle.cpp
+    modules/core/src/battle/Restore.cpp
     modules/core/src/battle/Resolution.cpp
     modules/core/src/effect/Damage.cpp
     modules/core/src/rules/Validation.cpp
@@ -103,6 +104,8 @@ target_compile_features(MilkPorts INTERFACE cxx_std_20)
 target_sources(MilkPorts INTERFACE
     FILE_SET HEADERS BASE_DIRS modules/ports/include
     FILES modules/ports/include/milk/ports/Link.hpp modules/ports/include/milk/ports/Channel.hpp
+        modules/ports/include/milk/ports/Fields.hpp
+        modules/ports/include/milk/ports/Store.hpp
 )
 set_target_properties(MilkPorts PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON)
 
@@ -113,6 +116,7 @@ target_sources(MilkProtocol PUBLIC
 )
 set_target_properties(MilkProtocol PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON)
 milk_enable_warnings(MilkProtocol)
+add_subdirectory(modules/storage)
 add_subdirectory(modules/network)
 target_sources(MilkNetwork PRIVATE modules/network/src/Channel.cpp
     PUBLIC FILE_SET HEADERS BASE_DIRS modules/network/include FILES modules/network/include/milk/network/Channel.hpp
@@ -121,31 +125,52 @@ target_link_libraries(MilkNetwork PRIVATE MilkProtocol)
 
 add_library(MilkApplication STATIC
     modules/application/src/Run.cpp
+    modules/application/src/Stage.cpp
+    modules/application/src/Decision.cpp
+    modules/application/src/NodeFlow.cpp
+    modules/application/src/Archive.cpp
     modules/application/src/Room.cpp
+    modules/application/src/Portraits.cpp
+    modules/application/src/Progress.cpp
+    modules/application/src/Replica.cpp
     modules/application/src/Checksum.cpp
 )
 target_link_libraries(MilkApplication PUBLIC MilkCore MilkPorts)
 target_sources(MilkApplication PUBLIC
     FILE_SET HEADERS BASE_DIRS modules/application/include
     FILES modules/application/include/milk/application/Run.hpp modules/application/include/milk/application/Room.hpp
+        modules/application/include/milk/application/Archive.hpp
+        modules/application/include/milk/application/Portraits.hpp
+        modules/application/include/milk/application/Progress.hpp
 )
 set_target_properties(MilkApplication PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON)
 milk_enable_warnings(MilkApplication)
 
-add_library(MilkTowerSetup STATIC apps/game/TowerFile.cpp)
+add_library(MilkTowerSetup STATIC apps/game/TowerFile.cpp apps/game/Package.cpp)
 target_include_directories(MilkTowerSetup PUBLIC apps/game)
 target_link_libraries(MilkTowerSetup PUBLIC MilkApplication MilkContent PRIVATE nlohmann_json::nlohmann_json)
 milk_enable_warnings(MilkTowerSetup)
 
 if(BUILD_TESTING)
-    add_executable(MilkApplicationTests tests/application/RunTest.cpp)
+    file(GLOB app_tests CONFIGURE_DEPENDS tests/application/*.cpp)
+    add_executable(MilkApplicationTests ${app_tests})
     target_link_libraries(MilkApplicationTests PRIVATE MilkTowerSetup GTest::gtest_main)
     target_compile_definitions(MilkApplicationTests PRIVATE MILK_CONTENT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/content")
     milk_enable_warnings(MilkApplicationTests)
     gtest_discover_tests(MilkApplicationTests PROPERTIES TIMEOUT 15)
 endif()
 
-add_library(MilkViewModel STATIC modules/viewmodel/src/Game.cpp modules/viewmodel/src/Screen.cpp modules/viewmodel/src/Lobby.cpp)
+add_library(MilkViewModel STATIC
+    modules/viewmodel/src/Recovery.cpp
+    modules/viewmodel/src/Game.cpp
+    modules/viewmodel/src/Screen.cpp
+    modules/viewmodel/src/Lobby.cpp
+    modules/viewmodel/src/Session.cpp
+    modules/viewmodel/src/Playback.cpp
+    modules/viewmodel/src/BattleScreen.cpp
+    modules/viewmodel/src/MapScreen.cpp
+    modules/viewmodel/src/ScreenParts.cpp
+)
 target_link_libraries(MilkViewModel PUBLIC MilkApplication)
 target_sources(MilkViewModel PUBLIC
     FILE_SET HEADERS BASE_DIRS modules/viewmodel/include
@@ -155,7 +180,8 @@ set_target_properties(MilkViewModel PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON)
 milk_enable_warnings(MilkViewModel)
 
 if(BUILD_TESTING)
-    add_executable(MilkViewModelTests tests/viewmodel/GameTest.cpp)
+    file(GLOB view_tests CONFIGURE_DEPENDS tests/viewmodel/*.cpp)
+    add_executable(MilkViewModelTests ${view_tests})
     target_link_libraries(MilkViewModelTests PRIVATE MilkViewModel MilkTowerSetup GTest::gtest_main)
     target_compile_definitions(MilkViewModelTests PRIVATE MILK_CONTENT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/content")
     milk_enable_warnings(MilkViewModelTests)
@@ -163,9 +189,49 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING)
-    add_executable(MilkCoopTests tests/lan/CoopTest.cpp)
-    target_link_libraries(MilkCoopTests PRIVATE MilkViewModel MilkTowerSetup MilkNetwork GTest::gtest_main)
+    enable_language(C)
+    add_executable(MilkInteropTests tests/network/InteropTest.cpp modules/protocol/generated/room.pb.c)
+    target_include_directories(MilkInteropTests PRIVATE modules/protocol/generated)
+    target_link_libraries(MilkInteropTests PRIVATE MilkProtocol MilkSaveSchema GTest::gtest_main)
+    milk_enable_warnings(MilkInteropTests)
+    gtest_discover_tests(MilkInteropTests PROPERTIES TIMEOUT 15)
+    file(GLOB coop_tests CONFIGURE_DEPENDS tests/lan/*.cpp)
+    add_executable(MilkCoopTests ${coop_tests})
+    target_link_libraries(MilkCoopTests PRIVATE MilkViewModel MilkTowerSetup MilkNetwork MilkPersistence GTest::gtest_main)
     target_compile_definitions(MilkCoopTests PRIVATE MILK_CONTENT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/content")
     milk_enable_warnings(MilkCoopTests)
     gtest_discover_tests(MilkCoopTests PROPERTIES TIMEOUT 20 RUN_SERIAL TRUE)
+endif()
+
+find_package(Threads REQUIRED)
+target_sources(MilkViewModel PRIVATE modules/viewmodel/src/Client.cpp
+    PUBLIC FILE_SET HEADERS BASE_DIRS modules/viewmodel/include FILES modules/viewmodel/include/milk/viewmodel/Client.hpp)
+target_link_libraries(MilkViewModel PRIVATE Threads::Threads)
+
+add_library(MilkClientPlan STATIC modules/presentation/src/ClientPlan.cpp)
+target_sources(MilkClientPlan PUBLIC
+    FILE_SET HEADERS BASE_DIRS modules/presentation/include
+    FILES modules/presentation/include/milk/presentation/ClientPlan.hpp)
+target_link_libraries(MilkClientPlan PUBLIC MilkViewModel PRIVATE nlohmann_json::nlohmann_json)
+set_target_properties(MilkClientPlan PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON)
+milk_enable_warnings(MilkClientPlan)
+if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/PresentationTests.cpp")
+    add_executable(MilkPresentationTests tests/PresentationTests.cpp)
+    target_link_libraries(MilkPresentationTests PRIVATE MilkClientPlan GTest::gtest_main)
+    target_compile_definitions(MilkPresentationTests PRIVATE MILK_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    milk_enable_warnings(MilkPresentationTests)
+    gtest_discover_tests(MilkPresentationTests PROPERTIES TIMEOUT 15)
+endif()
+
+option(MILK_BUILD_VECTORS "Build portable game vectors" ${BUILD_TESTING})
+if(MILK_BUILD_VECTORS)
+    add_executable(MilkVectorTests tests/portable/Vectors.cpp)
+    target_link_libraries(MilkVectorTests PRIVATE MilkCore MilkPorts MilkProtocol)
+    milk_enable_warnings(MilkVectorTests)
+    if(ANDROID)
+        target_link_options(MilkVectorTests PRIVATE -static)
+    endif()
+    if(BUILD_TESTING)
+        add_test(NAME Portable.Vectors COMMAND MilkVectorTests)
+    endif()
 endif()

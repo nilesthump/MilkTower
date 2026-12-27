@@ -3,6 +3,7 @@
 #include "milk/core/Battle.hpp"
 #include "milk/core/BattleTypes.hpp"
 
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -12,13 +13,165 @@
 
 namespace milk::application
 {
-using NodeId = std::uint32_t;
+/// 地图中长期保存的地点标识。原始数字只在读入声明、消息和界面边界转换。
+struct NodeId
+{
+    constexpr NodeId(std::uint32_t raw = 0)
+        : value(raw)
+    {
+    }
+    constexpr auto operator<=>(const NodeId&) const = default;
+    std::uint32_t value;
+};
 
 enum class NodeKind
 {
     Battle,
     Rest,
-    Boss
+    Boss,
+    Shop,
+    Story
+};
+
+enum class VoteUnit
+{
+    Participant,
+    Character
+};
+
+enum class VoteMethod
+{
+    Host,
+    Plurality,
+    Unanimous
+};
+
+enum class TieBreak
+{
+    LowestId,
+    Host
+};
+
+struct VotePolicy
+{
+    VoteMethod method = VoteMethod::Plurality;
+    VoteUnit unit = VoteUnit::Participant;
+    TieBreak tie = TieBreak::LowestId;
+    /// 按参与者或角色编号索引。空表表示等权，零权重表示无资格。
+    std::vector<std::uint32_t> weights{};
+};
+
+struct TransferPolicy
+{
+    bool betweenCharacters = false;
+    bool deposit = false;
+    bool withdraw = false;
+};
+
+struct Mode
+{
+    std::size_t minParticipants = 1;
+    std::size_t maxParticipants = 2;
+    std::size_t minCharacters = 1;
+    std::size_t maxCharacters = 2;
+    bool allowDuplicates = true;
+    VotePolicy route{VoteMethod::Host};
+    int startingGold = 0;
+    int teamGold = 0;
+    std::size_t avatarCount = 5;
+    TransferPolicy transfers{};
+};
+
+enum class ResourceOwner
+{
+    Personal,
+    Team
+};
+
+struct NodeOption
+{
+    std::uint32_t id;
+    std::string name;
+    int price = 0;
+    ResourceOwner owner = ResourceOwner::Personal;
+    std::size_t stock = 0;
+    std::optional<battle::DefinitionId> card{};
+    int heal = 0;
+    int gold = 0;
+    std::size_t minCharacters = 1;
+    std::size_t minParticipants = 1;
+    // 仅剧情使用，零为本节点结束，正数为该地点内的下一段。
+    std::uint32_t next = 0;
+};
+
+struct RefreshPolicy
+{
+    int price = 0;
+    ResourceOwner owner = ResourceOwner::Personal;
+    std::size_t limit = 0;
+};
+
+struct StoryStep
+{
+    std::uint32_t id;
+    std::string name;
+    std::vector<NodeOption> options;
+    std::optional<VotePolicy> decision{};
+};
+
+/// 按开局角色数选择不超过该人数的最高档。enemyLimit 为零时保留全部敌人。
+struct ScaleRule
+{
+    std::size_t characters = 1;
+    int healthPercent = 100;
+    int attackPercent = 100;
+    std::size_t enemyLimit = 0;
+    std::size_t rewardCount = 3;
+};
+using ScalePolicy = std::vector<ScaleRule>;
+
+/// 角色数与全队剩余生命百分比同时符合时进入候选集，按稳定 id 排序后采样。
+struct Encounter
+{
+    std::uint32_t id;
+    std::vector<battle::Enemy> enemies;
+    std::size_t minCharacters = 1;
+    int maxHealthPercent = 100;
+};
+
+struct PathRequirement
+{
+    NodeKind kind;
+    std::size_t minimum;
+    bool everyPath = true;
+    bool preferred = false;
+};
+
+/// floors 为空时使用手工固定地图。否则 next 为可选边，分层生成器先选路再分配地点。
+struct StageDefinition
+{
+    std::uint32_t chapter = 1;
+    std::uint32_t templateId = 1;
+    std::uint32_t algorithm = 1;
+    std::size_t maxAttempts = 1;
+    std::vector<std::vector<NodeId>> floors{};
+    std::vector<std::size_t> shuffleFloors{};
+    std::vector<PathRequirement> requirements{};
+};
+
+struct GenerationReport
+{
+    std::uint32_t chapter = 0;
+    std::uint32_t templateId = 0;
+    std::uint32_t algorithm = 0;
+    std::uint64_t seed = 0;
+    std::size_t startingCharacters = 0;
+    std::size_t attempts = 0;
+    std::size_t selectedAttempt = 0;
+    std::size_t missedPreferences = 0;
+    std::uint64_t mapState = 0;
+    std::string failure{};
+    bool operator==(const GenerationReport&) const = default;
 };
 
 struct Node
@@ -29,6 +182,20 @@ struct Node
     std::vector<NodeId> next;
     std::vector<battle::Enemy> enemies{};
     int heal = 0;
+    std::vector<Encounter> encounters{};
+    ScalePolicy scale{};
+    std::uint64_t seed = 0;
+    std::uint64_t encounterState = 0;
+    std::uint32_t encounterId = 0;
+    bool revealed = false;
+    std::vector<NodeOption> options{};
+    std::optional<VotePolicy> decision{};
+    std::size_t offerCount = 0;
+    RefreshPolicy refresh{};
+    std::size_t refreshCount = 0;
+    std::vector<NodeOption> offerPool{};
+    std::vector<StoryStep> branches{};
+    std::uint32_t storyStep = 0;
 };
 
 struct RunSetup
@@ -42,6 +209,11 @@ struct RunSetup
     int energy = 3;
     int handSize = 5;
     std::size_t seats = 1;
+    StageDefinition stage{};
+    ScalePolicy scale{};
+    Mode mode{};
+    std::vector<std::size_t> controllers{};
+    std::vector<std::size_t> avatars{};
 };
 
 enum class RunPhase
@@ -50,7 +222,9 @@ enum class RunPhase
     Battle,
     Reward,
     Victory,
-    Defeat
+    Defeat,
+    Shop,
+    Story
 };
 
 /// 每份同名牌在本局有唯一实例。path 包含当前节点，choices 只在地图阶段非空。
@@ -66,6 +240,11 @@ struct RunState
     // 未确认与已确认跳过都没有卡牌，需要单独保存确认标志。
     bool rewardConfirmed = false;
     std::optional<battle::DefinitionId> rewardChoice{};
+    std::uint64_t rewardState = 0;
+    int gold = 0;
+    std::optional<NodeId> routeVote{};
+    std::optional<std::uint32_t> option{};
+    bool confirmed = false;
 };
 
 /// 单机或房主的逻辑线程独占。查询只借用到下一次操作，失败的选路与领奖不改变状态。
@@ -73,10 +252,27 @@ class Run
 {
 public:
     /// 校验整个地图、卡牌目录、起始牌组和遭遇，非法内容不创建半局。
-    [[nodiscard]] static std::variant<Run, battle::Error> create(RunSetup setup);
+    [[nodiscard]] static std::variant<Run, battle::Error>
+    create(RunSetup setup, GenerationReport* report = nullptr);
 
     /// 仅允许选择当前后继。休息立即回复并回到地图，战斗等待 submit。
     [[nodiscard]] bool enter(NodeId id);
+    /// 按角色战位投票，参与者投票时合并同一操作者名下的战位。
+    [[nodiscard]] bool vote(std::size_t seat, NodeId id);
+    /// 选择商店或剧情选项，0 为跳过。确认后等待其余人，锁定前可以撤销确认。
+    [[nodiscard]] bool choose(std::size_t seat, std::uint32_t optionId);
+    [[nodiscard]] bool confirm(std::size_t seat, bool yes = true);
+    /// 有人锁定购买时拒绝刷新。成功后同步扣费、更新货架并清除旧草稿。
+    [[nodiscard]] bool canRefresh(std::size_t actor) const;
+    [[nodiscard]] bool refresh(std::size_t actor);
+    /// 仅更新控制权代次。人数缩放、角色归属和已揭示结果保持不变。
+    [[nodiscard]] bool assign(std::vector<std::size_t> owners);
+    /// 地图阶段转移金币。宿主先校验 actor 的控制权。队伍存取仅限本人，recipient 须等于 actor。
+    [[nodiscard]] bool transfer(std::size_t actor,
+                                ResourceOwner from,
+                                ResourceOwner to,
+                                std::size_t recipient,
+                                int amount);
     /// 主动结束的缓冲、撤销及敌方行动均由宿主逐步提交。
     [[nodiscard]] battle::Update submit(const battle::Command& command);
     /// 无战位参数时操作首位。每个战位可选一张或用空值跳过，全部确认后统一发放。
@@ -86,6 +282,13 @@ public:
     [[nodiscard]] bool rewarded(std::size_t seat) const;
 
     [[nodiscard]] std::size_t seats() const;
+    [[nodiscard]] const std::vector<std::size_t>& controllers() const;
+    [[nodiscard]] const std::vector<std::size_t>& avatars() const;
+    [[nodiscard]] std::uint64_t controlVersion() const;
+    [[nodiscard]] int teamGold() const;
+    [[nodiscard]] bool conflict() const;
+    [[nodiscard]] bool canVote(std::size_t seat) const;
+    [[nodiscard]] const GenerationReport& generation() const;
     [[nodiscard]] const RunState& state() const;
     /// 战位从 0 开始，越界抛出 std::out_of_range。队伍共享路线，各自持有牌组和生命值。
     [[nodiscard]] const RunState& state(std::size_t seat) const;
@@ -95,13 +298,21 @@ public:
     [[nodiscard]] const battle::BattleState* battleState() const;
 
 private:
+    friend struct RunArchive;
     explicit Run(RunSetup setup);
     [[nodiscard]] std::variant<battle::Battle, battle::Error> makeBattle(const Node& node) const;
     void returnToMap(const Node& node);
     void offerRewards(NodeId id);
+    [[nodiscard]] bool commitRoute(NodeId id);
+    void addCard(std::size_t seat, battle::DefinitionId definition);
+    [[nodiscard]] bool resolveOptions(const Node& node);
 
     RunSetup mSetup;
+    GenerationReport mGeneration;
     std::vector<RunState> mStates;
     std::optional<battle::Battle> mBattle;
+    std::uint64_t mControlVersion = 1;
+    int mTeamGold = 0;
+    bool mConflict = false;
 };
 } // namespace milk::application

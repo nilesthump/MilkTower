@@ -12,10 +12,49 @@ namespace milk::battle
 {
 namespace
 {
+bool validReaction(const ReactionRule& rule)
+{
+    if (rule.remaining < 0 || rule.amount <= 0 ||
+        (rule.kind != ReactionKind::Counter && rule.kind != ReactionKind::Death))
+    {
+        return false;
+    }
+    if (rule.condition != Condition::Always && rule.condition != Condition::Damaged &&
+        rule.condition != Condition::Wounded && rule.condition != Condition::Shielded)
+    {
+        return false;
+    }
+    // 反应者需要存活才能治疗自身或给自己加盾。
+    switch (rule.effect)
+    {
+        case ReactionEffect::Damage:
+        case ReactionEffect::Summon:
+            return true;
+        case ReactionEffect::Heal:
+        case ReactionEffect::Shield:
+            return rule.kind == ReactionKind::Counter;
+    }
+    return false;
+}
+} // namespace
+
+bool validReactions(const Fighter& body)
+{
+    return body.reactions.size() <= 64 && std::ranges::all_of(body.reactions, validReaction);
+}
+
+bool delayed(const CardDefinition& card, std::size_t index)
+{
+    return std::holds_alternative<Attack>(card.steps[index]) ||
+           (!card.rules.empty() && card.rules[index].timing == StepTiming::Delayed);
+}
+
+namespace
+{
 bool validBody(const Fighter& body)
 {
-    return body.health > 0 && body.health <= body.maxHealth && body.defense >= 0 &&
-           body.block >= 0 && body.shields >= 0 && body.counterDamage >= 0 &&
+    return validReactions(body) && body.health > 0 && body.health <= body.maxHealth &&
+           body.defense >= 0 && body.block >= 0 && body.shields >= 0 && body.counterDamage >= 0 &&
            body.deathDamage >= 0 && body.reviveHealth >= 0 && body.reviveHealth <= body.maxHealth;
 }
 
@@ -31,8 +70,14 @@ bool validStep(const CardDefinition& card, std::size_t index)
             using T = std::decay_t<decltype(effect)>;
             if constexpr (std::is_same_v<T, Attack>)
             {
+                const std::set<EnemyId> unique(effect.order.begin(), effect.order.end());
                 return effect.amount >= 0 && effect.hits > 0 &&
-                       (effect.target == Target::Selected || effect.target == Target::AllEnemies);
+                       effect.batch >= BatchMode::PerWave && effect.batch <= BatchMode::Combined &&
+                       effect.source >= SourcePolicy::RequireAlive &&
+                       effect.source <= SourcePolicy::PersistAfterDeath &&
+                       effect.order.size() <= 64 && unique.size() == effect.order.size() &&
+                       (effect.target == Target::Selected || effect.target == Target::AllEnemies ||
+                        effect.target == Target::RandomEnemy);
             }
             else if constexpr (std::is_same_v<T, Drain>)
             {
@@ -54,22 +99,69 @@ bool validStep(const CardDefinition& card, std::size_t index)
         card.steps[index]);
 }
 
-bool validCard(const CardDefinition& card)
+bool validRule(const CardDefinition& card, std::size_t index, bool queued)
 {
-    if (card.cost < 0 || card.steps.empty())
+    if (card.rules.empty())
+    {
+        return true;
+    }
+    const auto& rule = card.rules[index];
+    if (rule.timing < StepTiming::Auto || rule.timing > StepTiming::Delayed ||
+        (rule.timing == StepTiming::Immediate && (queued || delayed(card, index))))
     {
         return false;
     }
+    if (rule.condition == Condition::Always || rule.condition == Condition::Wounded ||
+        rule.condition == Condition::Shielded)
+    {
+        return rule.from == 0;
+    }
+    if (rule.from >= index)
+    {
+        return false;
+    }
+    const auto& from = card.steps[rule.from];
+    switch (rule.condition)
+    {
+        case Condition::Applied:
+            return true;
+        case Condition::Damaged:
+        case Condition::Killed:
+        case Condition::TargetLost:
+            return std::holds_alternative<Attack>(from);
+        case Condition::Drawn:
+            return std::holds_alternative<Draw>(from);
+        case Condition::Restored:
+            return std::holds_alternative<Heal>(from) || std::holds_alternative<Drain>(from);
+        default:
+            return false;
+    }
+}
+} // namespace
+
+bool validCard(const CardDefinition& card)
+{
+    if (card.cost < 0 || card.steps.empty() || card.kind < ActionKind::Card ||
+        card.kind > ActionKind::Relic || card.targetLoss < TargetLoss::Refund ||
+        card.targetLoss > TargetLoss::Retarget ||
+        (!card.rules.empty() && card.rules.size() != card.steps.size()))
+    {
+        return false;
+    }
+    bool queued = false;
     for (std::size_t index = 0; index < card.steps.size(); ++index)
     {
-        if (!validStep(card, index))
+        if (!validStep(card, index) || !validRule(card, index, queued))
         {
             return false;
         }
+        queued |= delayed(card, index);
     }
     return true;
 }
 
+namespace
+{
 bool needsTarget(const CardDefinition& card)
 {
     return std::ranges::any_of(card.steps,

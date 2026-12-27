@@ -8,6 +8,9 @@ namespace milk::battle
 {
 using Catalog = std::span<const CardDefinition>;
 
+bool validReactions(const Fighter& body);
+bool validCard(const CardDefinition& card);
+bool delayed(const CardDefinition& card, std::size_t index);
 Error validateSetup(const BattleSetup& setup);
 const CardDefinition& definitionFor(Catalog cards, DefinitionId id);
 Error validatePlay(const BattleState& state,

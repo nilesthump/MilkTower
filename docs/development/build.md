@@ -1,8 +1,88 @@
-# 构建拓扑与仓库规划
+# 构建、打包和工程检查
 
-网络模块从固定 SHA-256 的源码归档取得 standalone Asio 1.30.2。离线配置传入 FETCHCONTENT_SOURCE_DIR_ASIO 指向包含 asio/include 的源码根目录。
+[模块定义](../components.md) · [编码规范](cpp.md) · [验证矩阵](testing.md) · [发布编号](../releases/README.md)
 
-[模块定义](../components.md) · [编码规范](cpp.md) · [验证矩阵](testing.md)
+## 统一入口
+
+在仓库根目录使用 Python 3.10 或以上和 Git。构建脚本调用本机的 [CMake 宿主预设](../../CMakePresets.json)、[Windows 图形预设](../../apps/game/CMakePresets.json)或 Axmol 的 Gradle Wrapper。先按下文准备目标平台工具链。无头构建不需要 Axmol。
+
+```sh
+python tools/milk.py build headless --config debug
+python tools/milk.py build windows --config release
+python tools/milk.py build android --config debug
+```
+
+| 选项 | 行为 |
+| --- | --- |
+| `--dry-run` | 只打印命令和工作目录，便于在其他系统复核参数 |
+| `--configure-only` | CMake 只配置工程和生成 File API 数据，Android 只列出应用任务 |
+| `--jobs 3` | 控制 CMake 并行度或 Gradle 最大工作线程数 |
+| `--build-dir DIR`、`-DKEY=VALUE` | 覆盖 CMake 构建目录或传入本地依赖路径。Android 由 Gradle 管理 |
+| `--ax-root DIR` | 指定 Axmol 检出目录。默认依次读取 `AX_ROOT` 和 `build/axmol`，校验引擎提交 |
+
+完整无头流程编译全部启用的测试目标、独立验证公开头并调用 CTest。图形流程编译对应的客户端。脚本保留平台原始输出，任一步失败返回非零状态，已执行的步骤与返回码记录在构建目录的 `milk-build.json`。默认目录分别为 `build/debug` 或 `build/release`、`build/client`、`build/android`。平台实机验证另行记录。
+
+### 版本和本地归档
+
+`python tools/milk.py version` 依据上海时区和**本地已知标签**给出当月下一修订建议，可用 `--month YYYY.MM` 指定月份。每月从 0 开始。浅克隆、缺少历史标签或只保留部分产物时，需先核对完整发布记录和既有构建号。以下参数只示范相同源提交的双端编号，不代表已经发布。
+
+```sh
+python tools/milk.py build windows --config release --package --version v2026.12.0 --number 101
+python tools/milk.py build android --config debug --package --version v2026.12.0 --number 101
+```
+
+归档位于 `build/packages/<版本>/<构建号>/<平台>-<配置>/`，包含 ZIP 或 APK 及记录 Git 提交、平台、配置和 SHA-256 的 `manifest.json`。Windows 使用文件名和清单标识版本，Android 还将相同值写入 `versionName` 和 `versionCode`。Android 未传版本时沿用开发配置。脚本核对本机清单，允许同一源提交同一版本的不同平台共用构建号，拒绝复用已有目标目录、回退或将同一构建号分给另一版本或提交。重建同一配置需提高构建号。跨主机、清理缓存后的编号由发布记录统一约束。
+
+本地归档不创建 Git 标签、不上传，也不执行正式签名。Android Debug 仍使用调试签名，Release 需单独核对签名。发布前依照[发布复核](../releases/README.md)检查源码状态、版本、许可及实机验收结果。
+
+### 开发构建与自动化
+
+[无头工作流](../../.github/workflows/headless.yml)在 Windows、Linux 的 Debug 与 Release 组合中运行统一入口。Linux Debug 另执行工程工具回归，生成源码、目标、配置三类依赖图及规模报告。每周六 UTC 20 时 17 分额外运行该工作流。Windows 和 Android 的图形构建分别调用统一入口，保留原有的包内资源、JNI、签名和着色器检查。
+
+CI 使用 `--ci` 和完整 Git 历史，从提交时间的上海月份及已合并标签计算开发版候选版本。开发构建号采用第一父链提交数乘 100 再加本次工作流尝试号。相同提交和相同尝试号在两端得到相同编号，重跑同一作业会增加尝试号。新建工作流再次处理同一提交时可通过 `runId` 区分。主线开发编号不作为跨分支或正式发布的唯一计数器。构建信息记录配置、源码提交、版本、构建号及运行身份。Windows 包内保留 `milk-build.json`，Android 将构建信息随 APK 一同归档。
+
+[可移植向量](../../tests/portable/Vectors.cpp)不依赖 GoogleTest。固定种子核对洗牌、大小端与协议字节，在双人战斗中恢复已抽牌的待结算动作，再比较逐击事件、生命和回费。另有 256 组伤害、护盾、格挡和非法目标回滚属性检查。宿主的[多步属性测试](../../tests/core/PropertyTest.cpp)再按 32 个固定种子生成每组最多 96 次混合指令，逐条检查非法输入无副作用和读档前后状态、事件相同。失败时先按块再逐条删除操作，保留可重现同类错误的最短局部序列，输出种子和保留的原始下标。宿主 CTest 用例名为 `Portable.Vectors`。在配置好 NDK 和 QEMU 的 Linux 宿主可单独运行 Android 向量。
+
+```sh
+cmake -S . -B build/android-vectors \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static \
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DMILK_BUILD_VECTORS=ON
+cmake --build build/android-vectors --target MilkVectorTests --parallel 3
+qemu-aarch64 build/android-vectors/MilkVectorTests
+```
+
+该步骤执行真实 NDK 静态 ELF 里的游戏逻辑。它不启动 Android 系统或 Axmol，也不覆盖设备网络与触屏。
+
+### 按影响选择验证
+
+```sh
+python tools/milk.py impact --base HEAD
+python tools/milk.py impact --path modules/core/src/battle/Battle.cpp
+python tools/milk.py impact --scope full
+python tools/milk.py impact --scope release
+```
+
+`impact` 输出 JSON 计划，`read` 根据变化路径和依赖链列出相关目录指南、契约与设计。默认覆盖基准提交到当前工作区的改动和未跟踪文件，可重复指定 `--path` 复核局部影响。脚本按调用方向反推受影响目标，遇到未知路径、依赖违规时扩大到全量。仅文档改动保留文档和架构复核。定期全量使用 `full`，发布前使用 `release` 加入签名、安装、旧档和跨设备联机验收。计划的 `executed` 为空，执行记录由真实构建、测试和人工验收提供。
+
+## 工程审查
+
+```sh
+python tools/milk.py check --dependencies-only
+python -m pip install -r tools/requirements.txt
+python tools/milk.py check --build-dir build/debug
+python tools/milk.py audit --format
+python tools/milk.py audit --subject "test(core): 增加战斗恢复属性测试"
+python -B -m unittest discover -s tests/tools
+```
+
+构建和依赖分析只使用 Python 标准库。完整审查和工具回归额外使用[固定版本的 Tree-sitter、C++ 语法包和 clang-format](../../tools/requirements.txt)。`--build-dir` 需要先用统一入口配置过的目录，也可省略。脚本把目标清单、源码实际引用与构建配置证据分开，详见[读图约定](../components.md)。报告默认放在 `build/review`，可用 `--output DIR` 修改。
+
+`audit` 使用标准库检查本地 Markdown 直接链接、标题锚点、ADR 原文与覆盖记录、源图和 SVG 的配对以及自主宏前缀。结果以 JSON 输出。传入 `--format` 会额外检查排版，需把安装的 clang-format 19.1.7 加入 PATH。传入 `--subject` 可复核一条待提交摘要，不读取或改动提交历史。图源实际内容和渲染图的一致性仍需人工对照。
+
+[规模审查](cpp.md)按文件物理行、函数体有效行、控制嵌套、圈复杂度、参数和业务类指标报告。有效行忽略注释和独立的大括号、分号。圈复杂度从 1 开始，按条件、循环、非默认 case、catch、三元表达式和短路逻辑递增。静态表和生成代码不作为普通函数统计。无业务方法的纯数据类型单列。类的构造参数经排除明显的标量、字符串及自身后计作注入候选，继承深度按工程内可识别的基类名估算。模板、宏、语法树错误和依赖语义需要人工复核。
+
+依赖越界和环路导致非零退出。复杂度达到建议值时列入建议审查，超过强制值时列入强制审查。`--strict-review` 可让存在强制审查项的检查也返回非零。保留高复杂度实现时需记录职责、拆分代价及验证依据，见[本轮结构审查](structure-review.md)。普通模式成功只表明扫描完成且没有发现依赖违规。
 
 ## 构建图形客户端
 
@@ -44,7 +124,7 @@ cmake --build build/client --config Release --target MilkTower --parallel 4
 
 ## 运行第一场无头战斗
 
-准备 CMake 3.24 以上、支持 C++20 的编译器和宿主构建工具。在根目录运行以下命令。Windows 可用 Visual Studio 2022 的 C++ 桌面工具，Linux 可用 GCC 和 Make。
+准备 CMake 3.24 以上、C 编译器、支持 C++20 的编译器和宿主构建工具。在根目录运行以下命令。Windows 可用 Visual Studio 2022 的 C++ 桌面工具，Linux 可用 GCC 和 Make。
 
 ```sh
 cmake --preset debug
@@ -89,19 +169,19 @@ cmake --build build/offline --config Release --target MilkHeadless
 | docs/architecture、docs/contracts、docs/models | 行为设计、接口与模型源文件 |
 | docs/adr、docs/development、docs/gameplay、docs/releases | 决策、工程规范、规则案例与发布 |
 
-下面列出目标布局。图形客户端、内容装配、单机会话、无头验证已引入。网络、协议和存档部分随实现补齐。
+源码、契约和工程工具的实际位置如下。
 
-| 计划路径 | 规划职责 |
+| 路径 | 职责 |
 | --- | --- |
 | modules/core | 规则、战斗、节点、效果与随机流 |
 | modules/ports、modules/application | 应用契约、会话与状态投影 |
-| modules/content、modules/network、modules/persistence | 三组外部适配器 |
+| modules/content、modules/network、modules/storage | 三组外部适配器 |
 | modules/viewmodel、modules/presentation | 纯 C++ 表现逻辑、Axmol 场景与组件 |
-| schemas/network、schemas/save | 独立版本的网络与存档定义 |
+| modules/protocol、modules/storage/schema | 独立版本的网络与存档定义 |
 | apps/game、apps/headless | 正式启动入口、无图形验证入口 |
-| platform/windows、platform/android | 生命周期、系统输入、窗口、平台打包 |
+| apps/game、platform/android | 生命周期、系统输入、窗口、平台打包 |
 | content、assets | 声明式规则与独立外观、音效、本地化包 |
-| cmake、tools、tests、third_party | 依赖、构建入口、验收与外部依赖定位 |
+| tools、tests、third_party | 依赖、构建入口、验收与外部依赖定位 |
 
 业务模块的公开头文件只来自自身 include 目录。内部实现和测试替身不向其他模块传播。目标名、受限的值类型引用和库依赖见[机器可读清单](../contracts/modules.json)。
 
@@ -114,7 +194,24 @@ cmake --build build/offline --config Release --target MilkHeadless
 | 目标 | 桌面启动入口与共用模块 | Android 宿主、原生库、资源与生命周期适配 |
 | 验证 | 无头、安装启动、单机与 LAN | 设备安装、触摸、切后台与 LAN |
 
-Axmol 由工作流按具体提交锁定。其余依赖统一在 CMake 管理，优先使用锁定来源的 FetchContent 及本地缓存。开发机的 protoc 由构建机运行，生成的文件进入构建目录。Android 链接目标平台的 Protobuf 运行库，禁止把构建机二进制当成目标库。分别检查网络与存档协议的生成、链接和版本兼容性。
+### 依赖锁定与离线配置
+
+Axmol 独立锁定。其余依赖由 CMake FetchContent 管理，首次配置即需解析这些来源，包括只编译无头目标的配置。离线时除前述 JSON 和测试依赖外，还需指定下列解压源码根目录。工具入口可重复传入 `-D变量名=绝对路径`。
+
+| 来源 | CMake 缓存变量 | 复核方式 |
+| --- | --- | --- |
+| standalone Asio 1.30.2 | `FETCHCONTENT_SOURCE_DIR_ASIO` | 根目录含 `asio/include`，见[网络目标](../../modules/network/CMakeLists.txt) |
+| SQLite 3.50.4 | `FETCHCONTENT_SOURCE_DIR_SQLITE3` | 官方 amalgamation 根目录，另核对 sqlite3.c 与 sqlite3.h 两份文件的 SHA-256 |
+| nanopb 0.4.9.1 | `FETCHCONTENT_SOURCE_DIR_NANOPB` | 根目录含 pb_common.c、pb_encode.c 和 pb_decode.c，见[存档目标](../../modules/storage/CMakeLists.txt) |
+
+[网络字段契约](../../modules/protocol/room.proto)与[存档信封](../../modules/storage/schema/Checkpoint.proto)独立演进。两组生成文件随仓库保留。网络运行时执行封闭字段校验，网络生成类型只用于[双向互读测试](../../tests/network/InteropTest.cpp)。Windows 和 Android 均编译目标平台的 C 运行库，构建过程无需运行目标平台工具。
+
+变更协议时，在开发机准备 nanopb 0.4.9.1 生成器和 protoc。分别在下列目录生成代码，核对同名 options、字段号和生成差异，按仓库约定移除文件末尾多余空行。
+
+| 工作目录 | 命令 |
+| --- | --- |
+| `modules/protocol` | `python <nanopb目录>/generator/nanopb_generator.py -Dgenerated room.proto` |
+| `modules/storage/schema` | `python <nanopb目录>/generator/nanopb_generator.py -D../generated Checkpoint.proto` |
 
 无图形入口应能只装配最小规则环境。用假时钟、内存存档端口与本地消息队列验证会话。真实 Asio、SQLite 和跨设备测试另行装配，不允许测试替身结果冒充平台联调。
 

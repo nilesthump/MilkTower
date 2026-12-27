@@ -441,14 +441,14 @@ void act(Tower& run, const content::RuleCatalog& catalog)
 }
 
 // 加载客户端同一套牌与地图。每次都选第一条或最后一条路，两局覆盖全部节点。
-TEST(TowerRun, ShippedDataReachesBossVictoryThroughBothBranches)
+void playBothBranches(const std::filesystem::path& map)
 {
     const std::filesystem::path root{MILK_CONTENT_DIR};
     content::CatalogLoader loader;
     const auto error = loader.reload(root / "cards");
     ASSERT_FALSE(error) << error->message;
     const auto catalog = loader.current();
-    const auto loaded = game::loadTower(root / "tower.json", *catalog);
+    const auto loaded = game::loadTower(map, *catalog);
     ASSERT_TRUE(std::holds_alternative<RunSetup>(loaded)) << std::get<std::string>(loaded);
     const auto& setup = std::get<RunSetup>(loaded);
     ASSERT_NE(catalog->find(DefinitionId{202}), nullptr);
@@ -475,6 +475,14 @@ TEST(TowerRun, ShippedDataReachesBossVictoryThroughBothBranches)
                 ASSERT_FALSE(state.rewards.empty());
                 ASSERT_TRUE(run.reward(state.rewards.front()));
             }
+            else if (state.phase == RunPhase::Shop || state.phase == RunPhase::Story)
+            {
+                const auto& options = run.findNode(state.path.back())->options;
+                ASSERT_FALSE(options.empty());
+                ASSERT_TRUE(run.choose(0, options.front().id));
+                ASSERT_TRUE(run.confirm(0));
+                ASSERT_FALSE(run.conflict());
+            }
             else
             {
                 ASSERT_NO_FATAL_FAILURE(act(run, *catalog));
@@ -484,6 +492,16 @@ TEST(TowerRun, ShippedDataReachesBossVictoryThroughBothBranches)
         EXPECT_GT(run.state().deck.size(), setup.deck.size());
     }
     EXPECT_EQ(visited.size(), setup.nodes.size());
+}
+TEST(TowerRun, LegacyFourFloorMapReachesBossVictoryThroughBothBranches)
+{
+    playBothBranches(std::filesystem::path{MILK_CONTENT_DIR}.parent_path() /
+                     "tests/lan/TowerV1.json");
+}
+
+TEST(TowerRun, ShippedDataReachesBossVictoryThroughBothBranches)
+{
+    playBothBranches(std::filesystem::path{MILK_CONTENT_DIR} / "tower.json");
 }
 } // namespace
 } // namespace milk::application

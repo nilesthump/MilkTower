@@ -11,13 +11,16 @@
 #include <asio/socket_base.hpp>
 
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -166,7 +169,11 @@ public:
         return mLocal;
     }
     std::vector<Endpoint> rooms() const override;
-    bool send(std::string frame) override;
+    bool send(std::string frame) override
+    {
+        return transfer(frame);
+    }
+    bool transfer(std::string& frame);
     std::optional<std::string> receive() override;
 
 private:
@@ -363,7 +370,7 @@ std::vector<Endpoint> LanLink::rooms() const
     return mChannel ? mChannel->discovery.rooms() : std::vector<Endpoint>{};
 }
 
-bool LanLink::send(std::string frame)
+bool LanLink::transfer(std::string& frame)
 {
     if (mState != LinkState::Connected || frame.empty() || frame.size() > kMaxPayload ||
         mChannel->outgoing.size() >= kMaxQueue)
@@ -384,10 +391,236 @@ std::optional<std::string> LanLink::receive()
     mInbox.pop_front();
     return frame;
 }
+
+// 只有工作线程访问 Asio。上层切换房间先同步清除旧状态，尚未发布的旧会话结果全部丢弃。
+class ThreadedLink final : public ports::Link
+{
+public:
+    ~ThreadedLink() override
+    {
+        if (mThread.joinable())
+        {
+            {
+                std::lock_guard lock(mMutex);
+                mStopping = true;
+            }
+            mWake.notify_one();
+            mThread.join();
+        }
+    }
+
+    void host(std::uint16_t port) override
+    {
+        request(LinkState::Hosting, {{}, port});
+    }
+
+    void search(std::uint16_t port) override
+    {
+        request(LinkState::Searching, {{}, port});
+    }
+
+    void join(Endpoint endpoint) override
+    {
+        request(LinkState::Connecting, std::move(endpoint));
+    }
+
+    void close() override
+    {
+        request(LinkState::Idle, {});
+    }
+
+    // 收发、发现和心跳由工作线程独立推进，调用方无须等待套接字。
+    void poll() override {}
+
+    LinkState state() const override
+    {
+        std::lock_guard lock(mMutex);
+        return mState;
+    }
+
+    Endpoint local() const override
+    {
+        std::lock_guard lock(mMutex);
+        return mLocal;
+    }
+
+    std::vector<Endpoint> rooms() const override
+    {
+        std::lock_guard lock(mMutex);
+        return mRooms;
+    }
+
+    bool send(std::string frame) override
+    {
+        std::lock_guard lock(mMutex);
+        if (mState != LinkState::Connected || frame.empty() || frame.size() > kMaxPayload ||
+            mOutgoing.size() >= kMaxQueue)
+        {
+            return false;
+        }
+        mOutgoing.push_back(std::move(frame));
+        mReady = true;
+        mWake.notify_one();
+        return true;
+    }
+
+    std::optional<std::string> receive() override
+    {
+        std::lock_guard lock(mMutex);
+        if (mInbox.empty())
+        {
+            return std::nullopt;
+        }
+        if (mInbox.size() == kMaxQueue)
+        {
+            mReady = true;
+            mWake.notify_one();
+        }
+        auto frame = std::move(mInbox.front());
+        mInbox.pop_front();
+        return frame;
+    }
+
+private:
+    struct Request
+    {
+        LinkState initial;
+        Endpoint endpoint;
+
+        void apply(LanLink& link) const
+        {
+            switch (initial)
+            {
+                case LinkState::Hosting:
+                    link.host(endpoint.port);
+                    break;
+                case LinkState::Searching:
+                    link.search(endpoint.port);
+                    break;
+                case LinkState::Connecting:
+                    link.join(endpoint);
+                    break;
+                default:
+                    link.close();
+            }
+        }
+    };
+
+    void request(LinkState initial, Endpoint endpoint)
+    {
+        std::lock_guard lock(mMutex);
+        mState = initial;
+        mLocal = {};
+        mRooms.clear();
+        mInbox.clear();
+        mOutgoing.clear();
+        if (!mThread.joinable())
+        {
+            if (initial == LinkState::Idle)
+            {
+                return;
+            }
+            try
+            {
+                mThread = std::thread(&ThreadedLink::run, this);
+            }
+            catch (const std::system_error&)
+            {
+                mState = LinkState::Failed;
+                return;
+            }
+        }
+        mRequest = Request{initial, std::move(endpoint)};
+        mWake.notify_one();
+    }
+
+    void run()
+    {
+        LanLink link;
+        std::unique_lock lock(mMutex);
+        auto ready = [this]
+        {
+            return mStopping || mRequest || mReady;
+        };
+        while (true)
+        {
+            if (mState == LinkState::Idle || mState == LinkState::Closed ||
+                mState == LinkState::Failed)
+            {
+                mWake.wait(lock, ready);
+            }
+            else
+            {
+                mWake.wait_for(lock, 5ms, ready);
+            }
+            if (mStopping)
+            {
+                return;
+            }
+            auto request = std::exchange(mRequest, std::nullopt);
+            mReady = false;
+            while (!mOutgoing.empty() && link.transfer(mOutgoing.front()))
+            {
+                mOutgoing.pop_front();
+            }
+
+            lock.unlock();
+            bool failed = false;
+            try
+            {
+                if (request)
+                {
+                    request->apply(link);
+                }
+                link.poll();
+            }
+            catch (const std::system_error&)
+            {
+                link.close();
+                failed = true;
+            }
+            lock.lock();
+
+            if (mRequest)
+            {
+                continue;
+            }
+            mState = failed ? LinkState::Failed : link.state();
+            mLocal = link.local();
+            mRooms = link.rooms();
+            while (mInbox.size() < kMaxQueue)
+            {
+                auto frame = link.receive();
+                if (!frame)
+                {
+                    break;
+                }
+                mInbox.push_back(std::move(*frame));
+            }
+        }
+    }
+
+    mutable std::mutex mMutex;
+    std::condition_variable mWake;
+    bool mStopping = false;
+    bool mReady = false;
+    std::optional<Request> mRequest;
+    LinkState mState = LinkState::Idle;
+    Endpoint mLocal;
+    std::vector<Endpoint> mRooms;
+    std::deque<std::string> mInbox;
+    std::deque<std::string> mOutgoing;
+    std::thread mThread;
+};
 } // namespace
 
 std::unique_ptr<ports::Link> makeLink()
 {
     return std::make_unique<LanLink>();
+}
+
+std::unique_ptr<ports::Link> makeThreadedLink()
+{
+    return std::make_unique<ThreadedLink>();
 }
 } // namespace milk::network

@@ -1,10 +1,12 @@
 #pragma once
 
+#include "milk/application/Progress.hpp"
 #include "milk/application/Room.hpp"
 #include "milk/application/Run.hpp"
 #include "milk/core/BattleTypes.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -89,6 +91,25 @@ struct Beat
 
 enum class Action
 {
+    SaveAndExit,
+    Refresh,
+    Reconnect,
+    Wallet,
+    GiveGold,
+    Deposit,
+    Withdraw,
+    Control,
+    TeamSize,
+    SwitchSeat,
+    Choose,
+    ConfirmOption,
+    UndoOption,
+    EndAll,
+    TakeOver,
+    Rehost,
+    Assign,
+    Resume,
+    RetrySave,
     Lan,
     Leave,
     Pass,
@@ -121,7 +142,8 @@ enum class Action
     Restart,
     NewRun,
     Inspect,
-    Close
+    Close,
+    InspectPile
 };
 
 struct Button
@@ -149,13 +171,22 @@ struct Screen
     std::vector<Item> items;
     std::vector<Button> buttons;
     std::vector<HandCard> hand;
+    std::size_t overlayStart = SIZE_MAX;
+    bool battle = false;
+    std::shared_ptr<const application::Portraits> portraits{};
 };
 
-/// 单机界面持有逻辑会话。仅在主线程调用，重绘不提交命令或变更随机数。
+/// 逻辑线程独占会话。重绘仅发布投影，不提交命令或变更随机数。
 class Game
 {
 public:
     Game(application::RunSetup setup, Names names, ports::Channel channel = {});
+    using Load =
+        std::function<std::optional<std::pair<application::RunSetup, Names>>(std::string_view)>;
+    void attach(std::unique_ptr<ports::IStore> store, std::string data, Load loader);
+    void suspend();
+    void art(application::Portraits data, application::Room::SaveArt save);
+    void setClock(application::Room::Clock clock);
     // 每帧轮询，播放或拖动期间只推进网络收发，延后交付下一条提交。
     bool tick(bool canDeliver, Screen& before);
     [[nodiscard]] const application::Room& room() const;
@@ -171,6 +202,12 @@ public:
 
 private:
     static constexpr std::size_t kVisibleCards = 5;
+    application::Progress mProgress;
+    Load mLoader;
+    void resume();
+    void actionAt(int x, int y);
+    bool step(bool canDeliver, Screen& before);
+    void connectCatalog();
     void handle(Button button);
     bool submit(const battle::Command& command, std::size_t seat = 0);
     bool apply(std::size_t seat, ports::Intent action);
@@ -182,11 +219,21 @@ private:
     void lobbyButton(Button button);
     void syncRoom();
     void resetSolo();
-    void play(std::optional<battle::EnemyId> target);
+    [[nodiscard]] ports::Intent intentFor(Button button) const;
+    void dispatch(ports::Intent action);
+    void navigate(Button button);
+    bool applyBattle(std::size_t seat, ports::Intent action);
+    bool applyAndPublish(std::size_t seat, ports::Intent intent);
     const battle::CardDefinition& card(battle::DefinitionId id) const;
     const battle::BattleCard* selected() const;
     std::vector<battle::BattleCard> pile() const;
     Screen buildScreen(bool playback) const;
+    void drawWallet(Screen& screen) const;
+    void drawOptions(Screen& screen) const;
+    void drawSeats(Screen& screen) const;
+    void startParty(bool lan);
+    void focusSeat(std::size_t seat);
+    bool updateGrace(Screen& before);
     void drawMap(Screen& screen) const;
     void drawBattle(Screen& screen, bool playback) const;
     void drawHand(Screen& screen, const std::vector<battle::BattleCard>& hand, bool playback) const;
@@ -199,7 +246,11 @@ private:
     application::Run mRun;
     application::Room mRoom;
     std::size_t mSeat = 0;
-    std::array<std::size_t, 2> mAvatars{};
+    std::vector<std::size_t> mAvatars{0};
+    std::size_t mPartySize = 1;
+    std::uint64_t mGraceWindow = 0;
+    std::chrono::steady_clock::time_point mDeadline{};
+    bool mContinuing = false;
     bool mWaiting = false;
     bool mConfirmed = false;
     bool mPeerConfirmed = false;
@@ -208,7 +259,41 @@ private:
     std::string mLobbyError;
     std::size_t mHeroIndex = 0;
     std::optional<battle::CardId> mSelected;
-    std::optional<Action> mOverlay;
+    // 导航只保存视图状态。关闭子弹窗恢复上层页码，切换会话时 reset 整个栈。
+    struct Overlay
+    {
+        Action action;
+        std::size_t page = 0;
+        battle::DefinitionId definition{};
+    };
+    class OverlayStack
+    {
+    public:
+        void push(Action action, battle::DefinitionId definition = {});
+        void pop();
+        void reset();
+        [[nodiscard]] explicit operator bool() const;
+        [[nodiscard]] bool operator==(Action action) const;
+        [[nodiscard]] const Overlay& top() const;
+        void turnPage(bool next);
+
+    private:
+        std::vector<Overlay> mLayers;
+    };
+    struct HandFocus
+    {
+        std::size_t floor = 0;
+        std::uint64_t window = 0;
+        std::uint64_t ownerVersion = 0;
+        std::optional<battle::CardId> selected;
+        std::size_t start = 0;
+    };
+    void switchSeat(std::size_t seat);
+    bool canRehost() const;
+    void drawPile(Screen& screen) const;
+    void inspectCard(Screen& screen, battle::DefinitionId id) const;
+    std::array<HandFocus, kHeroes.size()> mHands{};
+    OverlayStack mOverlay;
     std::size_t mPage = 0;
     std::size_t mHandStart = 0;
     std::string mMessage;

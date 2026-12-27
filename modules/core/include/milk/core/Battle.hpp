@@ -26,6 +26,9 @@ class Battle
 public:
     /// 按值接收已类型化的内容。非法引用、重复身份或无效初值会返回错误。
     [[nodiscard]] static std::variant<Battle, Error> create(BattleSetup setup);
+    /// 复核稳定战场和牌区后直接接管快照，禁止再次洗牌或执行即时步骤。
+    [[nodiscard]] static std::variant<Battle, Error> restore(std::vector<CardDefinition> cards,
+                                                             BattleState state);
 
     /// 在逻辑线程串行执行。全员就绪自动结算，敌方阶段由驱动器单步推进。
     [[nodiscard]] Update submit(const Command& command);

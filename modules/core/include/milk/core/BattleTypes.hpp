@@ -25,6 +25,47 @@ enum class ActionId : std::uint64_t
 };
 using UnitId = std::variant<CharacterId, EnemyId>;
 
+enum class Condition
+{
+    Always,
+    Applied,
+    Damaged,
+    Killed,
+    TargetLost,
+    Drawn,
+    Restored,
+    Wounded,
+    Shielded
+};
+
+enum class ReactionEffect
+{
+    Damage,
+    Heal,
+    Shield,
+    Summon
+};
+
+enum class ReactionKind
+{
+    Counter,
+    Death
+};
+
+/// 限次按战斗实例保存，排队即占用一次。阶段升序，同阶段优先级降序。
+struct ReactionRule
+{
+    ReactionKind kind;
+    int priority;
+    int remaining;
+    int amount;
+    int stage = 0;
+    // 命中后检查条件。伤害指向来袭者，治疗和护盾作用于本人，召唤填补己方空战位。
+    Condition condition = Condition::Always;
+    ReactionEffect effect = ReactionEffect::Damage;
+    bool operator==(const ReactionRule&) const = default;
+};
+
 struct Fighter
 {
     int health = 20;
@@ -35,6 +76,7 @@ struct Fighter
     int counterDamage = 0;
     int deathDamage = 0;
     int reviveHealth = 0;
+    std::vector<ReactionRule> reactions{};
 
     bool operator==(const Fighter&) const = default;
 };
@@ -42,13 +84,30 @@ struct Fighter
 enum class Target
 {
     Selected,
-    AllEnemies
+    AllEnemies,
+    RandomEnemy
+};
+enum class BatchMode
+{
+    PerWave,
+    PerTarget,
+    Combined
+};
+enum class SourcePolicy
+{
+    RequireAlive,
+    RequireDead,
+    PersistAfterDeath
 };
 struct Attack
 {
     int amount;
     int hits = 1;
     Target target = Target::Selected;
+    BatchMode batch = BatchMode::PerWave;
+    SourcePolicy source = SourcePolicy::RequireAlive;
+    // 显式列出的敌人优先，其余仍按逻辑战位处理。
+    std::vector<EnemyId> order{};
 };
 struct Draw
 {
@@ -78,7 +137,35 @@ struct KillReward
 };
 using Step = std::variant<Attack, Draw, Heal, Shield, GainEnergy, Drain, KillReward>;
 
-/// 首个攻击步骤起进入延迟段。结果引用以本牌步骤的零基下标表示。
+enum class ActionKind
+{
+    Card,
+    Potion,
+    Skill,
+    Relic
+};
+enum class TargetLoss
+{
+    Refund,
+    Consume,
+    Retarget
+};
+enum class StepTiming
+{
+    Auto,
+    Immediate,
+    Delayed
+};
+
+struct StepRule
+{
+    StepTiming timing = StepTiming::Auto;
+    Condition condition = Condition::Always;
+    std::size_t from = 0;
+    bool operator==(const StepRule&) const = default;
+};
+
+/// 默认在首个攻击步骤暂停。非空规则表与展开后的步骤逐项对齐，引用为零基下标。
 struct CardDefinition
 {
     DefinitionId id;
@@ -86,6 +173,9 @@ struct CardDefinition
     std::vector<Step> steps;
     int priority = 0;
     bool exhaust = false;
+    ActionKind kind = ActionKind::Card;
+    TargetLoss targetLoss = TargetLoss::Refund;
+    std::vector<StepRule> rules{};
 };
 struct BattleCard
 {
@@ -177,6 +267,7 @@ struct BattleState
     std::uint64_t round = 1;
     std::uint64_t nextAction = 1;
     std::uint64_t window = 1;
+    std::uint64_t targetState = 0;
     bool operator==(const BattleState&) const = default;
 };
 
@@ -187,6 +278,7 @@ struct BattleSetup
     std::vector<Enemy> enemies;
     std::size_t firstSeat = 0;
     std::size_t budget = 4096;
+    std::uint64_t targetState = 0;
 };
 
 struct Play
@@ -246,6 +338,8 @@ struct Hit
     int healthLoss;
     int blockSpent;
     bool shieldSpent;
+    // 同波群攻共用一次出手。显式目标顺序或逐个结算时，不能从战位回绕猜分组。
+    bool newBeat = true;
     bool operator==(const Hit&) const = default;
 };
 struct Died
@@ -278,6 +372,15 @@ struct Refunded
     CardId card;
     bool operator==(const Refunded&) const = default;
 };
-using Event = std::variant<Played, Hit, Died, Revived, StepFinished, Refunded>;
+/// 非伤害型反应给出实际生效量，伤害继续通过 Hit 报告。
+struct ReactionApplied
+{
+    UnitId source;
+    UnitId target;
+    ReactionEffect effect;
+    int amount;
+    bool operator==(const ReactionApplied&) const = default;
+};
+using Event = std::variant<Played, Hit, Died, Revived, StepFinished, Refunded, ReactionApplied>;
 using Events = std::vector<Event>;
 } // namespace milk::battle
