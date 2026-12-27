@@ -7,4 +7,4 @@ Owner 的工作方式见 [AGENTS.md](AGENTS.md)。外部贡献者通过工作分
 3. 按[规范](docs/development/cpp.md)和[验证范围](docs/development/testing.md)检查，使用[PR 模板](.github/pull_request_template.md)。文档修改须检查链接、模型和相关案例。
 4. 新增图片、字体或音频需说明来源、许可与分发范围。未获分发授权的素材不入库。
 
-目前尚无游戏构建入口。提交设计与模型时无需声称运行过客户端。
+无头核心的构建和测试命令见[构建说明](docs/development/build.md)。无头测试与双端客户端验收分开报告。

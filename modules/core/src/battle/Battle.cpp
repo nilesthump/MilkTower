@@ -1,0 +1,354 @@
+#include "milk/core/Battle.hpp"
+
+#include "battle/Actions.hpp"
+#include "battle/Resolution.hpp"
+#include "milk/core/BattleTypes.hpp"
+#include "rules/Validation.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <iterator>
+#include <limits>
+#include <utility>
+#include <variant>
+
+namespace milk::battle
+{
+namespace
+{
+enum class Signal
+{
+    Lock,
+    Open,
+    Wait,
+    Pass,
+    Complete
+};
+
+struct Transition
+{
+    Phase from;
+    Signal signal;
+    Phase to;
+};
+
+// 未登记的转换一律拒绝。计时器只交付到期事实，内核不读取系统时钟。
+constexpr std::array kTransitions{Transition{Phase::Choosing, Signal::Lock, Phase::Resolving},
+                                  Transition{Phase::Choosing, Signal::Wait, Phase::Grace},
+                                  Transition{Phase::Choosing, Signal::Pass, Phase::EnemyTurn},
+                                  Transition{Phase::Resolving, Signal::Open, Phase::Choosing},
+                                  Transition{Phase::Resolving, Signal::Wait, Phase::Grace},
+                                  Transition{Phase::Resolving, Signal::Pass, Phase::EnemyTurn},
+                                  Transition{Phase::Resolving, Signal::Complete, Phase::Finished},
+                                  Transition{Phase::Grace, Signal::Open, Phase::Choosing},
+                                  Transition{Phase::Grace, Signal::Pass, Phase::EnemyTurn},
+                                  Transition{Phase::EnemyTurn, Signal::Open, Phase::Choosing},
+                                  Transition{Phase::EnemyTurn, Signal::Complete, Phase::Finished}};
+
+consteval bool isDeterministic()
+{
+    for (const auto& entry : kTransitions)
+    {
+        if (std::ranges::count_if(kTransitions,
+                                  [&](const Transition& other)
+                                  {
+                                      return other.from == entry.from &&
+                                             other.signal == entry.signal;
+                                  }) != 1)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+static_assert(isDeterministic());
+
+Error transition(BattleState& state, Signal signal)
+{
+    for (const auto& entry : kTransitions)
+    {
+        if (entry.from == state.phase && entry.signal == signal)
+        {
+            if (state.window == std::numeric_limits<std::uint64_t>::max())
+            {
+                return Error::Overflow;
+            }
+            state.phase = entry.to;
+            ++state.window;
+            return Error::None;
+        }
+    }
+    return Error::WrongPhase;
+}
+
+bool anyoneCanAct(const BattleState& state, Catalog cards)
+{
+    return std::ranges::any_of(state.characters,
+                               [&](const Character& actor)
+                               {
+                                   return hasLegalPlay(state, actor, cards);
+                               });
+}
+
+Signal endSignal(const BattleState& state)
+{
+    const bool allExhausted = std::ranges::all_of(state.characters,
+                                                  [](const Character& actor)
+                                                  {
+                                                      return actor.body.health == 0 ||
+                                                             (actor.energy == 0 && !actor.hasEnded);
+                                                  });
+    return allExhausted ? Signal::Pass : Signal::Wait;
+}
+
+Error finishRound(BattleState& state, Catalog cards)
+{
+    if (state.outcome != Outcome::Ongoing)
+    {
+        return transition(state, Signal::Complete);
+    }
+    for (auto& actor : state.characters)
+    {
+        actor.hasSkipped = false;
+    }
+    if (!anyoneCanAct(state, cards))
+    {
+        return transition(state, endSignal(state));
+    }
+    ++state.round;
+    return transition(state, Signal::Open);
+}
+
+Error advanceEnemy(Resolution& context, Catalog cards)
+{
+    auto& state = context.state;
+    for (const auto& enemy : state.enemies)
+    {
+        if (!enemy.body.health || !enemy.attack)
+        {
+            continue;
+        }
+        const auto target = std::ranges::find_if(state.characters,
+                                                 [](const Character& actor)
+                                                 {
+                                                     return actor.body.health > 0;
+                                                 });
+        if (target == state.characters.end())
+        {
+            return Error::InvalidTarget;
+        }
+        const Error error = resolveEnemyAttack(context, enemy.id, target->id, enemy.attack);
+        if (error != Error::None)
+        {
+            return error;
+        }
+        if (state.outcome != Outcome::Ongoing)
+        {
+            return transition(state, Signal::Complete);
+        }
+    }
+    ++state.turn;
+    state.round = 1;
+    state.firstSeat = (state.firstSeat + 1) % state.characters.size();
+    for (auto& actor : state.characters)
+    {
+        actor.hasEnded = false;
+        actor.hasSkipped = false;
+        if (actor.body.health > 0)
+        {
+            actor.energy = actor.energyPerTurn;
+            drawCards(actor, 1);
+        }
+    }
+    if (auto error = transition(state, Signal::Open); error != Error::None)
+    {
+        return error;
+    }
+    return anyoneCanAct(state, cards) ? Error::None : transition(state, endSignal(state));
+}
+
+Error markChoice(BattleState& state, const Command& command)
+{
+    const auto* skip = std::get_if<Skip>(&command);
+    const auto* end = std::get_if<EndTurn>(&command);
+    const auto* undo = std::get_if<UndoEnd>(&command);
+    if (!skip && !end && !undo)
+    {
+        return Error::WrongPhase;
+    }
+    const CharacterId id = skip ? skip->source : (end ? end->source : undo->source);
+    auto actor = std::ranges::find(state.characters, id, &Character::id);
+    if (actor == state.characters.end())
+    {
+        return Error::UnknownCharacter;
+    }
+    if (actor->body.health == 0 || (skip && !isFreeToChoose(state, *actor)) ||
+        (end && actor->hasEnded) || (undo && !actor->hasEnded))
+    {
+        return Error::NotAvailable;
+    }
+    if (skip)
+    {
+        actor->hasSkipped = true;
+    }
+    else
+    {
+        // 主动结束与已登记的攻击相互独立。撤销只清标记，不释放登记位。
+        actor->hasEnded = end != nullptr;
+    }
+    return Error::None;
+}
+
+Error handleGrace(BattleState& state, Catalog cards, const Command& command)
+{
+    if (const auto* expire = std::get_if<Expire>(&command))
+    {
+        if (expire->window != state.window)
+        {
+            return Error::StaleWindow;
+        }
+        return transition(state, anyoneCanAct(state, cards) ? Signal::Open : Signal::Pass);
+    }
+    if (!std::holds_alternative<UndoEnd>(command))
+    {
+        return Error::WrongPhase;
+    }
+    if (const auto error = markChoice(state, command); error != Error::None)
+    {
+        return error;
+    }
+    if (anyoneCanAct(state, cards))
+    {
+        ++state.round;
+        return transition(state, Signal::Open);
+    }
+    return endSignal(state) == Signal::Pass ? transition(state, Signal::Pass) : Error::None;
+}
+
+void diagnose(Update& update, Resolution& context, Error error)
+{
+    update.error = error;
+    update.failedAction = context.failedAction;
+    update.failedStep = context.failedStep;
+    update.failureChain = std::move(context.failureChain);
+}
+
+Error dispatch(Resolution& context, Catalog cards, const Command& command)
+{
+    auto& state = context.state;
+    if (state.phase == Phase::Grace)
+    {
+        return handleGrace(state, cards, command);
+    }
+    if (state.phase == Phase::EnemyTurn && std::holds_alternative<AdvanceEnemy>(command))
+    {
+        const auto budget = std::get<AdvanceEnemy>(command).budget;
+        if (budget != 0)
+        {
+            context.remaining = budget;
+        }
+        return advanceEnemy(context, cards);
+    }
+    if (state.phase != Phase::Choosing)
+    {
+        return Error::WrongPhase;
+    }
+    const auto* play = std::get_if<Play>(&command);
+    const Error error = play ? playCard(context, cards, *play) : markChoice(state, command);
+    if (error != Error::None || anyoneCanAct(state, cards))
+    {
+        return error;
+    }
+    return transition(state, Signal::Lock);
+}
+} // namespace
+
+Battle::Battle(BattleSetup setup)
+    : mCards(std::move(setup.cards)),
+      mState{std::move(setup.characters), std::move(setup.enemies), {}, setup.firstSeat},
+      mBudget(setup.budget)
+{
+}
+
+std::variant<Battle, Error> Battle::create(BattleSetup setup)
+{
+    if (const auto error = validateSetup(setup); error != Error::None)
+    {
+        return error;
+    }
+    Battle battle(std::move(setup));
+    if (!anyoneCanAct(battle.mState, battle.mCards))
+    {
+        if (auto error = transition(battle.mState, endSignal(battle.mState)); error != Error::None)
+        {
+            return error;
+        }
+    }
+    return battle;
+}
+
+const BattleState& Battle::state() const
+{
+    return mState;
+}
+
+bool Battle::canAct(CharacterId source) const
+{
+    const auto actor = std::ranges::find(mState.characters, source, &Character::id);
+    return mState.phase == Phase::Choosing && actor != mState.characters.end() &&
+           hasLegalPlay(mState, *actor, mCards);
+}
+
+Update Battle::submit(const Command& command)
+{
+    Update update;
+    if (const auto* retry = std::get_if<RetryResolution>(&command))
+    {
+        if (mState.phase != Phase::Resolving)
+        {
+            return {Error::WrongPhase};
+        }
+        resolve(update, retry->budget == 0 ? mBudget : retry->budget);
+        update.accepted = update.error == Error::None;
+        return update;
+    }
+    BattleState candidate = mState;
+    Resolution context{candidate, update.events, mBudget};
+    if (const Error error = dispatch(context, mCards, command); error != Error::None)
+    {
+        update.events.clear();
+        diagnose(update, context, error);
+        return update;
+    }
+    // 即使最后一个角色刚刚就绪，也先提交即时段，随后独立推进整轮。
+    mState = std::move(candidate);
+    update.accepted = true;
+    if (mState.phase == Phase::Resolving)
+    {
+        resolve(update, mBudget);
+    }
+    return update;
+}
+
+void Battle::resolve(Update& update, std::size_t budget)
+{
+    BattleState candidate = mState;
+    Events events;
+    Resolution context{candidate, events, budget};
+    update.error = resolveQueue(context, mCards);
+    if (update.error != Error::None)
+    {
+        diagnose(update, context, update.error);
+        return;
+    }
+    update.error = finishRound(candidate, mCards);
+    if (update.error == Error::None)
+    {
+        update.events.insert(update.events.end(),
+                             std::make_move_iterator(events.begin()),
+                             std::make_move_iterator(events.end()));
+        mState = std::move(candidate);
+    }
+}
+} // namespace milk::battle

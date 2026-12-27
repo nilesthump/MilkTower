@@ -2,7 +2,34 @@
 
 [模块定义](../components.md) · [编码规范](cpp.md) · [验证矩阵](testing.md)
 
-**状态**　这是工程设计。仓库目前还没有 CMake 工程、Gradle 工程、引擎子模块或可执行测试，本文不提供未经验证的构建命令。
+## 运行第一场无头战斗
+
+准备 CMake 3.24 以上、支持 C++20 的编译器和宿主构建工具。在根目录运行以下命令。Windows 可用 Visual Studio 2022 的 C++ 桌面工具，Linux 可用 GCC 和 Make。
+
+```sh
+cmake --preset debug
+cmake --build --preset debug --parallel 3
+cmake --build --preset debug --target all_verify_interface_header_sets
+ctest --preset debug
+ctest --preset debug -V -R MilkHeadless
+```
+
+最后一条显示两场战斗的逐击输出。先跑单角色攻击、敌方还击、下一回合补牌取胜，再跑双角色逆序登记、回费和同回合第二轮取胜。把预设名换成 `release` 可重复验证发布配置。测试通过 CTest 调用，各生成器无需手动查找可执行文件。
+
+| 目标 | 使用方式 |
+| --- | --- |
+| [MilkCore](../../modules/core/include/milk/core/Battle.hpp) | 只依赖 C++20 标准库。声明和状态见[领域类型](../../modules/core/include/milk/core/BattleTypes.hpp) |
+| [MilkHeadless](../../apps/headless/Main.cpp) | 在本机按脚本输入命令，直接链接 MilkCore，不需要安装 Axmol 或启动网络 |
+| MilkCoreTests | 使用 GoogleTest 1.15.2。可指定本地源码、使用匹配版本的 GTest CMake 包，或由 FetchContent 按[固定提交](../../CMakeLists.txt)拉取源码 |
+
+首次运行测试若无法访问 GitHub，配置命令附加 `-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=本地绝对路径`，指向对应版本的 GoogleTest 源码根目录。只运行两场示例可完全离线构建。
+
+```sh
+cmake -S . -B build/offline -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build build/offline --config Release --target MilkHeadless
+```
+
+单配置生成器运行 `build/offline/MilkHeadless`，Visual Studio 运行 `build/offline/Release/MilkHeadless.exe`。当前没有图形客户端、Gradle 工程或安装包。
 
 ## 目录职责
 
@@ -14,7 +41,7 @@
 | docs/architecture、docs/contracts、docs/models | 行为设计、接口与模型源文件 |
 | docs/adr、docs/development、docs/gameplay、docs/releases | 决策、工程规范、规则案例与发布 |
 
-下面是按依赖边界规划的后续目录。首次实现对应职责时建立，没有空壳目标。
+下面列出目标布局。已建立 modules/core、apps/headless 和 tests/core，其余目录随实现引入。
 
 | 计划路径 | 规划职责 |
 | --- | --- |
@@ -46,5 +73,5 @@ Axmol 拟通过子模块锁定到具体提交。其余依赖统一在 CMake 管�
 ## 工具配置与验收顺序
 
 - 根目录 .editorconfig、.gitattributes、.clang-format 和 .clang-tidy 约定首版格式。基线配置验证工具为 clang-format 19.1.7、clang-tidy 19.1.0。二者不替代[人工审查规则](cpp.md)。例如公共数据字段与类的职责区分、include 分组和纯抽象接口语义仍需审查。
-- 仓库有自主源码后，仅对相关文件执行格式、命名、依赖与头文件独立编译检查。第三方与生成文件跳过。CMake 及数据文件的格式工具在接入时锁定版本。
+- 对自主维护的相关文件执行格式、命名、依赖与头文件独立编译检查。第三方与生成文件跳过。CMake 及数据文件的格式工具在接入时锁定版本。
 - 优先验证无头规则、双端工具链和平台生命周期，再验收联机和存档故障场景。构建入口统一收集平台原始错误和测试结果，禁止把未执行的步骤标记为通过。
