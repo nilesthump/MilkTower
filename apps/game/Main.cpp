@@ -32,7 +32,7 @@ std::shared_ptr<viewmodel::Game> start(ax::FileUtils& files)
 #else
     const auto& root = ax::FileUtils::getAppRoot();
     files.addSearchPath(root + "assets/", true);
-    const auto path = std::filesystem::path(std::u8string(root.begin(), root.end())) / "content";
+    const auto path = std::filesystem::u8path(root) / "content";
 #endif
     content::CatalogLoader loader;
     if (const auto error = loader.reload(path / "cards"))

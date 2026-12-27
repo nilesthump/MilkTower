@@ -6,7 +6,7 @@
 #include "base/Utils.h"
 
 #include <algorithm>
-#include <cmath>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
@@ -48,6 +48,49 @@ void label(ax::Scene& scene, const Item& item)
     scene.addChild(node);
 }
 
+// 图集以原始像素记录，每个精灵保留透明边缘。角色与物品按独立矩形取样。
+struct Region
+{
+    std::string_view name;
+    viewmodel::Rect bounds;
+};
+
+constexpr std::array kRegions{Region{"frog", {23, 25, 338, 332}},
+                              Region{"cap", {382, 56, 316, 294}},
+                              Region{"bat", {706, 81, 376, 250}},
+                              Region{"king", {1062, 8, 384, 352}},
+                              Region{"heart", {63, 432, 254, 227}},
+                              Region{"sword", {379, 382, 309, 309}},
+                              Region{"needles", {737, 391, 290, 280}},
+                              Region{"wave", {1075, 388, 332, 296}},
+                              Region{"star", {25, 728, 337, 289}},
+                              Region{"shield", {395, 721, 276, 312}},
+                              Region{"leaf", {747, 764, 280, 270}},
+                              Region{"fire", {1094, 717, 303, 315}}};
+
+ax::Sprite* image(const Item& item)
+{
+    const bool landscape = item.value == "tower" || item.value == "arena";
+    const char* path = landscape ? "art/Valley.png" : "art/Atlas.png";
+    if (!ax::FileUtils::getInstance()->isFileExist(path))
+    {
+        return nullptr;
+    }
+    if (landscape)
+    {
+        return ax::Sprite::create(path);
+    }
+    for (const auto& region : kRegions)
+    {
+        if (region.name == item.value)
+        {
+            const auto& r = region.bounds;
+            return ax::Sprite::create(path, ax::Rect(r.x, r.y, r.w, r.h));
+        }
+    }
+    return nullptr;
+}
+
 void draw(ax::Scene& scene, const Item& item)
 {
     const auto& r = item.rect;
@@ -71,19 +114,15 @@ void draw(ax::Scene& scene, const Item& item)
         scene.addChild(node);
         return;
     }
-    const auto file = "art/" + item.value + ".png";
-    if (ax::FileUtils::getInstance()->isFileExist(file))
+    if (auto* node = image(item))
     {
-        if (auto* node = ax::Sprite::create(file))
-        {
-            const auto size = node->getContentSize();
-            node->getTexture()->setAliasTexParameters();
-            node->setScale(r.w / size.width, r.h / size.height);
-            node->setPosition(r.x + r.w * 0.5f, 720 - r.y - r.h * 0.5f);
-            node->setOpacity(static_cast<std::uint8_t>(item.opacity));
-            scene.addChild(node);
-            return;
-        }
+        const auto size = node->getContentSize();
+        node->getTexture()->setAliasTexParameters();
+        node->setScale(std::min(r.w / size.width, r.h / size.height));
+        node->setPosition(r.x + r.w * 0.5f, 720 - r.y - r.h * 0.5f);
+        node->setOpacity(static_cast<std::uint8_t>(item.opacity));
+        scene.addChild(node);
+        return;
     }
     if (item.value == "arena" || item.value == "tower")
     {

@@ -211,6 +211,7 @@ void Game::drawMap(Screen& s) const
             }
         }
     }
+    box(s, {41, 85, 320, 114}, kInk, 183);
     text(s, {38, 90, 330, 62}, "星露之塔", 47, kPaper);
     text(s,
          {44, 152, 318, 36},
@@ -218,7 +219,7 @@ void Game::drawMap(Screen& s) const
              " 层",
          23,
          kLilac);
-    sprite(s, {53, 334, 201, 201}, "frog");
+    sprite(s, {49, 191, 194, 194}, "frog");
     for (std::size_t i = 0; i < floors.size(); ++i)
     {
         const int x = 361 + static_cast<int>(i) * 746 /
@@ -259,7 +260,7 @@ void Game::drawMap(Screen& s) const
         panel(s, tile, open ? 0x534068 : kBlue, open || done || boss ? color : kBorder);
         sprite(s,
                {x - 33, y - 68, 66, 66},
-               done ? "check" : (rest ? "fire" : (boss ? "crown" : "sword")));
+               done ? "leaf" : (rest ? "fire" : (boss ? "king" : "sword")));
         text(s, {x - 80, y, 160, 34}, node.name, 24, color);
         std::string label = rest ? "回复 " + to_string(node.heal) + " 生命"
                                  : (boss ? "首领" : "战斗 × " + to_string(node.enemies.size()));
@@ -289,7 +290,7 @@ void Game::drawBattle(Screen& s) const
     const bool boss = node.kind == NodeKind::Boss;
     panel(s, {38, 86, 286, 51}, kInk, kBorder);
     text(s, {42, 87, 278, 49}, node.name + "   ·   回合 " + to_string(state.turn), 21);
-    sprite(s, {133, 145, 209, 209}, "frog");
+    sprite(s, {140, 143, 196, 196}, "frog");
     panel(s, {85, 340, 302, 48}, kInk, kBorder);
     text(s,
          {85, 340, 302, 48},
@@ -308,10 +309,14 @@ void Game::drawBattle(Screen& s) const
         const Rect bounds{x - 128, 88, 256, 302};
         if (aim)
         {
-            panel(s, bounds, 0x4b3455, kGold);
+            box(s, bounds, kGold, 44);
+            box(s, {bounds.x, bounds.y, bounds.w, 4}, kGold);
+            box(s, {bounds.x, bounds.y + bounds.h - 4, bounds.w, 4}, kGold);
+            box(s, {bounds.x, bounds.y, 4, bounds.h}, kGold);
+            box(s, {bounds.x + bounds.w - 4, bounds.y, 4, bounds.h}, kGold);
             s.buttons.push_back({bounds, Action::Target, static_cast<std::uint32_t>(enemy.id)});
         }
-        const int size = boss ? 205 : 174;
+        const int size = boss ? 200 : 174;
         sprite(s, {x - size / 2, 338 - size, size, size}, boss ? "king" : (i == 0 ? "cap" : "bat"));
         panel(s, {x - 110, 96, 220, 42}, kInk, aim ? kGold : kBorder);
         text(s,
@@ -323,6 +328,7 @@ void Game::drawBattle(Screen& s) const
         box(s, {x - 104, 373, 208 * enemy.body.health / enemy.body.maxHealth, 6}, kRose);
         text(s, {x - 108, 336, 216, 37}, hp(enemy.body.health, enemy.body.maxHealth), 21);
     }
+    box(s, {0, 389, 1280, 46}, kInk, 193);
     box(s, {0, 435, 1280, 285}, kInk, 230);
     box(s, {0, 435, 1280, 3}, kBorder);
     if (state.phase == Phase::Grace)
@@ -456,7 +462,7 @@ Screen Game::screen() const
     const auto& state = mRun.state();
     const bool fight = state.phase == RunPhase::Battle;
     box(s, {0, 0, 1280, 720}, kInk);
-    sprite(s, {0, 0, 1280, 720}, fight ? "arena" : "tower");
+    sprite(s, {0, fight ? -33 : 0, 1280, 720}, fight ? "arena" : "tower");
     if (!fight)
     {
         box(s, {0, 0, 1280, 720}, kInk, state.phase == RunPhase::Map ? 58 : 160);
