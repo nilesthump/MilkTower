@@ -2,6 +2,44 @@
 
 [模块定义](../components.md) · [编码规范](cpp.md) · [验证矩阵](testing.md)
 
+## 构建图形客户端
+
+直接试玩可从 [Windows 图形构建](https://github.com/nilesthump/MilkTower/actions/workflows/client.yml)与 [Android 构建](https://github.com/nilesthump/MilkTower/actions/workflows/android.yml)选择成功的主分支运行。暂未发布正式安装包。Android 使用临时调试签名，不保证不同构建可以覆盖安装。
+
+[图形 CMake 入口](../../apps/game/CMakeLists.txt)使用 Axmol v2.11.9。两个工作流均单独检出引擎提交 `ffa7db8ef47ec1c256967849185c7441b903c0fa`。准备 PowerShell 7、Git、CMake 3.31 或以上，以及 [axslcc 1.14.0](https://github.com/axmolengine/axslcc/releases/tag/v1.14.0)。按工作流对应的 SHA-256 核验压缩包，将工具解压到引擎的 `tools/external/axslcc/`。首次配置还需要下载 Axmol 依赖。
+
+### Windows x64
+
+用 Visual Studio 2022 的 C++ 桌面工具。在 PowerShell 中设置 `AX_ROOT` 为引擎源码根目录，在本仓库根目录执行以下命令。
+
+```powershell
+cmake -S apps/game -B build/client -G "Visual Studio 17 2022" -A x64 "-DAX_ROOT=$env:AX_ROOT"
+cmake --build build/client --config Release --target MilkTower --parallel 4
+& ./build/client/bin/MilkTower/Release/MilkTower.exe
+```
+
+部署时须带上同目录 DLL、`assets`、`content` 和着色器 `axslc`。引擎开发目录中的着色器可能是目录链接，打包时使用 `build/client/runtime/axslc` 的实际内容。Linux 只用来验证渲染，详见[虚拟显示器抓帧](../../.github/workflows/client.yml)。
+
+### Android arm64
+
+使用 JDK 17、Android SDK 36、Build Tools 36.0.0、NDK 27.3.13750724、CMake 3.31.5，设置 `ANDROID_HOME` 和 `AX_ROOT`。在 Linux 上调用引擎自带的 Gradle Wrapper。
+
+```sh
+"$AX_ROOT/templates/common/proj.android/gradlew" -p platform/android --max-workers=3 :app:assembleDebug
+```
+
+生成文件在 `platform/android/app/build/outputs/apk/debug/app-debug.apk`。Gradle 合并 JSON、素材与着色器。启动时 [TowerActivity](../../platform/android/app/src/main/java/io/github/nilesthump/milktower/TowerActivity.java) 将包内规则复制到应用专属目录，C++ 不需要直接枚举压缩资源。
+
+### 代码与资源
+
+| 入口 | 职责 |
+| --- | --- |
+| [MilkApplication](../../modules/application/include/milk/application/Run.hpp) | 单人选路、战斗、休息、战后选牌与终局 |
+| [MilkViewModel](../../modules/viewmodel/include/milk/viewmodel/Game.hpp) | 鼠标与触摸共用的命中区、手牌选择、翻页和画面内容 |
+| [MilkPresentation](../../modules/presentation/src/Scene.cpp) | Axmol 节点、图集取样、坐标转换、输入监听 |
+| [MilkTower](../../apps/game/Main.cpp) | 桌面入口和 Android JNI，装配目录及地图。MilkTowerSetup 单独编译地图装配，供测试与客户端共用 |
+| [资源来源](../../assets/README.md) | 贴图、字体、许可与扩展约定 |
+
 ## 运行第一场无头战斗
 
 准备 CMake 3.24 以上、支持 C++20 的编译器和宿主构建工具。在根目录运行以下命令。Windows 可用 Visual Studio 2022 的 C++ 桌面工具，Linux 可用 GCC 和 Make。
@@ -37,7 +75,7 @@ cmake -S . -B build/offline -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
 cmake --build build/offline --config Release --target MilkHeadless
 ```
 
-单配置生成器运行 `build/offline/MilkHeadless`，Visual Studio 运行 `build/offline/Release/MilkHeadless.exe`。当前没有图形客户端、Gradle 工程或安装包。
+单配置生成器运行 `build/offline/MilkHeadless`，Visual Studio 运行 `build/offline/Release/MilkHeadless.exe`。无头验证不需要下载 Axmol。
 
 ## 目录职责
 
@@ -45,11 +83,11 @@ cmake --build build/offline --config Release --target MilkHeadless
 | --- | --- |
 | 根目录 README、AGENTS、CONTRIBUTING、CHANGELOG | 状态、协作和版本变更 |
 | 根目录格式配置 | LF、缩进、C++20 排版与标识符检查起点 |
-| .github | 问题反馈、外部 PR 模板、Windows 与 Linux 回归、Android arm64 交叉编译和临时 Windows 试玩包 |
+| .github | 问题反馈、外部 PR 模板、Windows 与 Linux 回归、Android arm64 APK、Linux 抓帧和临时 Windows 试玩包 |
 | docs/architecture、docs/contracts、docs/models | 行为设计、接口与模型源文件 |
 | docs/adr、docs/development、docs/gameplay、docs/releases | 决策、工程规范、规则案例与发布 |
 
-下面列出目标布局。已建立 modules/core、modules/content、apps/headless、tests/core、tests/content 和 content/cards，其余目录随实现引入。
+下面列出目标布局。图形客户端、内容装配、单机会话、无头验证已引入。网络、协议和存档部分随实现补齐。
 
 | 计划路径 | 规划职责 |
 | --- | --- |
@@ -74,7 +112,7 @@ cmake --build build/offline --config Release --target MilkHeadless
 | 目标 | 桌面启动入口与共用模块 | Android 宿主、原生库、资源与生命周期适配 |
 | 验证 | 无头、安装启动、单机与 LAN | 设备安装、触摸、切后台与 LAN |
 
-Axmol 拟通过子模块锁定到具体提交。其余依赖统一在 CMake 管理，优先使用锁定来源的 FetchContent 及本地缓存。确认双端最小构建后再冻结具体版本。开发机的 protoc 由构建机运行，生成的文件进入构建目录。Android 链接目标平台的 Protobuf 运行库，禁止把构建机二进制当成目标库。分别检查网络与存档协议的生成、链接和版本兼容性。
+Axmol 由工作流按具体提交锁定。其余依赖统一在 CMake 管理，优先使用锁定来源的 FetchContent 及本地缓存。开发机的 protoc 由构建机运行，生成的文件进入构建目录。Android 链接目标平台的 Protobuf 运行库，禁止把构建机二进制当成目标库。分别检查网络与存档协议的生成、链接和版本兼容性。
 
 无图形入口应能只装配最小规则环境。用假时钟、内存存档端口与本地消息队列验证会话。真实 Asio、SQLite 和跨设备测试另行装配，不允许测试替身结果冒充平台联调。
 

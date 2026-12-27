@@ -1,16 +1,26 @@
 # MilkTower
 
-面向 **Windows 和 Android** 的卡牌爬塔游戏。目标支持离线单机、一人多角和局域网合作。
+用 **Axmol + C++20** 开发的单机爬塔卡牌游戏。当前可用奶蛙挑战四层星露之塔，途中选路、战斗、休息和扩充牌组。局域网合作仍在设计阶段。
 
-**可以用命令行玩一场单人战斗。** [Windows 试玩构建](https://github.com/nilesthump/MilkTower/actions/workflows/headless.yml) · [只改 JSON 加牌](docs/contracts/content.md) · [三张混合牌](content/cards/mixed.json)
+![奶蛙对战蘑菇和蝙蝠，五张起手牌与敌方意图](docs/screenshots/Battle.png)
 
-在最新成功的主分支任务中下载 `MilkTower-Windows-Console`，解压后双击 `Play.cmd`。输入手牌序号出牌，例如 `4 1` 表示用当前第四张牌攻击第一个敌人。输入 `end` 后可用 `undo` 撤销，也可用 `confirm` 结束回合。输入 `quit` 退出。手牌每次出牌后重新编号。
+[查看选路画面](docs/screenshots/Map.png) · [客户端设计](docs/architecture/client.md) · [测试记录](docs/evidence.md)
 
-在解压目录的 `content/cards/` 放入新 JSON，重新开局就能看到新增的卡牌。现有七种效果可以自由组合。试玩版未接入图形、美术和联机。
+## 现在就玩
 
-[构建与测试](docs/development/build.md) · [两场示例](apps/headless/Main.cpp) · [战斗入口](modules/core/include/milk/core/Battle.hpp) · [实测范围](docs/evidence.md)
+登录 GitHub，选择下方对应平台最近一次通过的主分支构建，在页面底部下载临时产物。构建保留 14 天。
 
-单角色示例经过敌方行动，在下一回合取胜。双角色示例先登记后手攻击，结算回费后保留 3 费和 1 费，同回合再次出牌。两个示例均由本地脚本驱动。Axmol 画面、局域网传输、磁盘存档和爬塔流程仍在设计阶段。
+| 平台 | 运行 |
+| --- | --- |
+| [Windows x64](https://github.com/nilesthump/MilkTower/actions/workflows/client.yml) | 解压 `MilkTower-Windows-x64`，保留资源目录，双击 `MilkTower.exe`。需要 x64 版本的 Microsoft Visual C++ 运行库 |
+| [Android arm64](https://github.com/nilesthump/MilkTower/actions/workflows/android.yml) | 解压 `MilkTower-Android-arm64`，安装其中的调试 APK，横屏游玩。最低 Android 8.0 |
+| [Windows 文字战斗](https://github.com/nilesthump/MilkTower/actions/workflows/headless.yml) | 解压 `MilkTower-Windows-Console`，双击 `Play.cmd`。仅用于单场规则实验 |
+
+点击金框地点选路。选中手牌后，单体牌点目标，其他牌点「打出卡牌」。点空白或按 Esc 取消。手牌超过五张时用两侧箭头翻页。顶部可检查本局牌组、抽牌堆、弃牌堆和已消耗的牌。
+
+每回合抽五张。主动结束可撤销，确认后敌方行动。击败普通敌人后可以三选一或跳过奖励。营地只回复生命，首领战决定最终胜败。当前进度只在内存中保存，退出应用会丢失本局。
+
+[卡牌声明](docs/contracts/content.md) · [爬塔地图](content/tower.json) · [战斗入口](modules/core/include/milk/core/Battle.hpp) · [构建与测试](docs/development/build.md) · [实测范围](docs/evidence.md)
 
 [文档导航](docs/index.md) · [架构审查](docs/review.md) · [模型图册](docs/models/README.md) · [决策索引](docs/adr/README.md) · [参与开发](CONTRIBUTING.md)
 

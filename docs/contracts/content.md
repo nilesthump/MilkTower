@@ -1,6 +1,6 @@
 # 内容声明与执行契约
 
-当前已实现战斗卡牌 JSON v1，样例见[基础牌](../../content/cards/base.json)和[三张混合牌](../../content/cards/mixed.json)。地图、事件、通用能力及资源包兼容性仍为目标设计。
+当前已实现战斗卡牌 JSON v1，样例见[基础牌](../../content/cards/base.json)和[三张混合牌](../../content/cards/mixed.json)。另有[爬塔用牌](../../content/cards/trail.json)和[分层地图](../../content/tower.json)。剧情事件、通用能力及资源包兼容性仍为目标设计。
 
 [决策 001～013](../adr/gameplay.md) · [战斗](../architecture/battle.md) · [地图](../architecture/adventure.md) · [内容兼容性](../architecture/recovery.md)
 
@@ -13,7 +13,7 @@
   "schemaVersion": 1,
   "cards": [
     {
-      "id": 201,
+      "id": 301,
       "name": "护心刺",
       "cost": 1,
       "steps": [
@@ -26,11 +26,11 @@
 }
 ```
 
-运行 `MilkHeadless --list` 检查目录，`MilkHeadless --try 201` 查看即时段和延迟段。再用 `MilkHeadless --play` 开新战斗。当前试玩把目录中的每种牌各放一张进手牌，按数值 ID 升序显示。手牌序号随出牌变化，定义 ID 不变。命令和路径见[构建说明](../development/build.md)。
+运行 `MilkHeadless --list` 检查目录，`MilkHeadless --try 301` 查看即时段和延迟段。再用 `MilkHeadless --play` 开新战斗。文字试玩把目录中的每种牌各放一张进手牌，按数值 ID 升序显示。手牌序号随出牌变化，定义 ID 不变。命令和路径见[构建说明](../development/build.md)。
 
 ### 卡牌文件 v1
 
-每份文件必须有整数 `schemaVersion`，值为 1，以及非空数组 `cards`。每张牌必须有全目录唯一的正 32 位无符号整数 `id`、`name`、非负整数 `cost` 和非空 `steps`。可选 `priority` 默认为 0，大值先执行。每步必填 `type`，可选的步骤 `id` 为牌内唯一字符串。下表列出其余合法字段。
+每份文件必须有整数 `schemaVersion`，值为 1，以及非空数组 `cards`。每张牌必须有全目录唯一的正 32 位无符号整数 `id`、`name`、非负整数 `cost` 和非空 `steps`。可选布尔值 `exhaust` 默认为 false。若为 true，牌在结算后移入本场消耗区，下一场随永久牌组恢复。可选 `priority` 默认为 0，大值先执行。每步必填 `type`，可选的步骤 `id` 为牌内唯一字符串。下表列出其余合法字段。
 
 | type | 必填 | 可选及结算方式 |
 | --- | --- | --- |
@@ -47,6 +47,20 @@
 除定义 ID 外，整数使用有符号 32 位范围。`count` 和 `amount` 为正整数，攻击的 `amount` 也允许为零。文本非空，最多 128 个 UTF-8 字节，不含控制字符。未知字段、重复键、跨牌或未来结果引用会使整次加载失败。
 
 [目录加载器](../../modules/content/include/milk/content/RuleCatalog.hpp) 只扫描指定目录第一层的普通 `.json` 文件，最多 128 个文件、1024 张牌，单文件上限 1 MiB、合计 8 MiB。每张牌最多 64 步、合计 256 段攻击。格式和内容有误时返回文件、字段位置与原因，保留上一版可用目录。当前命令行每次启动显式加载，战斗中不监听文件。调用方重新加载成功后，新局可使用新目录，旧局继续使用已有定义。
+
+## 单机爬塔文件 v1
+
+图形客户端启动时从 `content/cards/` 读取全体可用牌，按 `content/tower.json` 的 `deck` 列表发放起始牌。相同定义 ID 可重复出现，每份获得独立的实例 ID。新增定义可出现在战后奖励里。要确保第一战就携带某张牌，把定义 ID 加入 `deck`。Windows 编辑后需重启客户端，Android 使用 APK 内的规则。界面字体只覆盖内置文字和部分常用字，新增名称可能需要扩充字体。
+
+| 字段 | 作用 |
+| --- | --- |
+| `schemaVersion`、`maxHealth`、`energy`、`handSize` | 版本固定为 1，生命上限、每回合起始能量、每次补牌张数 |
+| `entries`、`floors` | 所有首层节点 ID、2 至 5 个楼层，每层 1 至 2 个地点，所有地点必须从入口可达 |
+| `id`、`name`、`kind`、`next` | 地点正整数 ID、显示名称、类型、下一层可选地点。首领是最后一层的终点 |
+| `battle`、`boss` | `enemies` 里有 1 至 2 个敌人，声明 `health`、`attack` 和可选 `defense` |
+| `rest` | 按 `heal` 恢复生命，最高不超过上限，随后返回选路界面 |
+
+[地图装配器](../../apps/game/TowerFile.cpp)在启动时检查楼层和引用，[会话](../../modules/application/src/Run.cpp)检查整张有向图及可能的战斗。图形版使用固定拓扑。每局种子分别派生各节点的洗牌流和奖励流，不随查看牌堆或切换弹窗而推进。
 
 ## 从编译期流程到运行时数据
 
