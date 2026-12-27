@@ -34,6 +34,89 @@ Run start(const application::RunSetup& setup)
     throw std::invalid_argument("无效的塔楼地图、敌人或牌组");
 }
 
+// 仅保留提交前的战位和生命数据。提交可能直接进入奖励或终局，旧战场仍须播完。
+Update submitWithPlayback(Run& run, const Command& command, std::vector<Beat>& beats)
+{
+    struct Actor
+    {
+        UnitId id;
+        int slot;
+        Fighter body;
+    };
+    const auto& before = *run.battleState();
+    const auto& hero = before.characters.front();
+    const auto initial = hero.body;
+    std::vector<Actor> actors{{hero.id, 0, hero.body}};
+    for (const auto& enemy : before.enemies)
+    {
+        actors.push_back({enemy.id, static_cast<int>(actors.size()), enemy.body});
+    }
+    const auto actor = [&actors](UnitId id) -> Actor&
+    {
+        return *std::ranges::find(actors, id, &Actor::id);
+    };
+
+    auto result = run.submit(command);
+    if (!result.accepted)
+    {
+        return result;
+    }
+    const auto first = beats.size();
+    bool played = false;
+    bool inWave = false;
+    for (const auto& event : result.events)
+    {
+        if (const auto* hit = std::get_if<Hit>(&event))
+        {
+            const int source = actor(hit->source).slot;
+            auto& [id, target, body] = actor(hit->target);
+            // 核心在每一波按战位递增发出命中，死亡紧随对应命中。换来源、
+            // 战位回绕或步骤结束都会开启新的一拍，反击不会并入群攻。
+            if (!inWave || source != beats.back().source ||
+                target <= beats.back().impacts.back().target)
+            {
+                beats.push_back({source, {}});
+            }
+            body.health -= hit->healthLoss;
+            beats.back().impacts.push_back({target,
+                                            hit->healthLoss,
+                                            hit->shieldSpent,
+                                            false,
+                                            false,
+                                            body.health,
+                                            body.maxHealth});
+            inWave = true;
+            continue;
+        }
+        if (std::holds_alternative<Died>(event))
+        {
+            beats.back().impacts.back().died = true;
+            continue;
+        }
+        inWave = false;
+        if (const auto* revived = std::get_if<Revived>(&event))
+        {
+            auto& [id, slot, body] = actor(revived->unit);
+            body.health = body.reviveHealth;
+            beats.push_back({slot, {{slot, 0, false, false, true, body.health, body.maxHealth}}});
+        }
+        else if (const auto* step = std::get_if<StepFinished>(&event))
+        {
+            actors.front().body.health += step->result.healthRestored;
+        }
+        else if (std::holds_alternative<Played>(event))
+        {
+            played = true;
+        }
+    }
+    if (played && first == beats.size())
+    {
+        const auto& body = run.battleState()->characters.front().body;
+        beats.push_back({0, {}, body.health - initial.health, body.shields - initial.shields});
+    }
+    return result;
+}
+
 std::string report(const Update& update)
 {
     if (update.error == Error::InsufficientEnergy)
@@ -125,6 +208,11 @@ const Run& Game::run() const
     return mRun;
 }
 
+std::vector<Beat> Game::takePlayback()
+{
+    return std::exchange(mPlayback, {});
+}
+
 const CardDefinition& Game::card(DefinitionId id) const
 {
     return *std::ranges::find(mSetup.cards, id, &CardDefinition::id);
@@ -198,7 +286,8 @@ void Game::back()
 
 void Game::submit(const Command& command)
 {
-    auto result = mRun.submit(command);
+    mPlayback.clear();
+    auto result = submitWithPlayback(mRun, command, mPlayback);
     mMessage = report(result);
     if (!result.accepted)
     {
@@ -208,7 +297,7 @@ void Game::submit(const Command& command)
     mHandStart = 0;
     if (mRun.state().phase == RunPhase::Battle && mRun.battleState()->phase == Phase::EnemyTurn)
     {
-        mMessage += "   敌方行动" + report(mRun.submit(AdvanceEnemy{}));
+        mMessage += "   敌方行动" + report(submitWithPlayback(mRun, AdvanceEnemy{}, mPlayback));
     }
 }
 
@@ -238,6 +327,7 @@ void Game::handle(Button button)
             const int before = mRun.state().health;
             if (mRun.enter(button.id))
             {
+                mPlayback.clear();
                 mMessage =
                     mRun.state().phase == RunPhase::Map
                         ? "休息后回复 " + std::to_string(mRun.state().health - before) + " 点生命"
@@ -293,6 +383,7 @@ void Game::handle(Button button)
             }
             if (mRun.reward(choice))
             {
+                mPlayback.clear();
                 mMessage = choice ? "已加入牌组  " + mNames.at(*choice) : "已跳过奖励";
             }
             break;
@@ -326,6 +417,7 @@ void Game::handle(Button button)
         case Action::NewRun:
             ++mSetup.seed;
             mRun = start(mSetup);
+            mPlayback.clear();
             mMessage.clear();
             mSelected.reset();
             mOverlay.reset();

@@ -41,6 +41,16 @@ enum class Kind
     Sprite
 };
 
+enum class ActorPart
+{
+    Untagged,
+    Body,
+    Shadow,
+    HealthText,
+    HealthBar,
+    Hud
+};
+
 /// 逻辑坐标以左上角为原点。贴图、文字与命中区使用同一套布局。
 struct Item
 {
@@ -50,6 +60,30 @@ struct Item
     int size = 0;
     std::string value{};
     int opacity = 255;
+    // 战斗精灵与其附属节点共用战位。主角为 0，敌人从 1 开始，死亡不重排。
+    int actor = -1;
+    ActorPart part = ActorPart::Untagged;
+};
+
+/// 命中或复活后的显示生命值直接随事件传递，表现层不再计算防御或抵挡。
+struct Impact
+{
+    int target;
+    int loss;
+    bool shield;
+    bool died;
+    bool revived;
+    int hp;
+    int maxHp;
+};
+
+/// 同一拍的目标同时受击。无命中的功能牌单独播放一次施法。
+struct Beat
+{
+    int source;
+    std::vector<Impact> impacts;
+    int heal = 0;
+    int shields = 0;
 };
 
 enum class Action
@@ -110,6 +144,10 @@ class Game
 public:
     Game(application::RunSetup setup, Names names);
     [[nodiscard]] Screen screen() const;
+    /// 提交前获取无交互的战场快照。离开战斗后返回空画面。
+    [[nodiscard]] Screen battleFrame() const;
+    /// 移交最近一次提交的播放序列，重复读取返回空，不改变规则状态。
+    [[nodiscard]] std::vector<Beat> takePlayback();
     [[nodiscard]] const application::Run& run() const;
     void tap(int x, int y);
     bool rotateHand(int steps);
@@ -123,9 +161,10 @@ private:
     const battle::CardDefinition& card(battle::DefinitionId id) const;
     const battle::BattleCard* selected() const;
     std::vector<battle::BattleCard> pile() const;
+    Screen buildScreen(bool playback) const;
     void drawMap(Screen& screen) const;
-    void drawBattle(Screen& screen) const;
-    void drawHand(Screen& screen, const std::vector<battle::BattleCard>& hand) const;
+    void drawBattle(Screen& screen, bool playback) const;
+    void drawHand(Screen& screen, const std::vector<battle::BattleCard>& hand, bool playback) const;
     void drawReward(Screen& screen) const;
     void drawOverlay(Screen& screen) const;
     void drawCard(Screen& screen, battle::DefinitionId id, int x, int y, bool active = false) const;
@@ -139,5 +178,6 @@ private:
     std::size_t mPage = 0;
     std::size_t mHandStart = 0;
     std::string mMessage;
+    std::vector<Beat> mPlayback;
 };
 } // namespace milk::viewmodel

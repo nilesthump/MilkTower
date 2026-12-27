@@ -22,7 +22,12 @@ endforeach()
 include(AXBuildSet)
 add_subdirectory("${_AX_ROOT}/core" "${ENGINE_BINARY_PATH}/axmol/core")
 
-add_library(MilkPresentation STATIC "${MILK_ROOT}/modules/presentation/src/Scene.cpp")
+add_library(MilkPresentation STATIC
+    "${MILK_ROOT}/modules/presentation/src/Scene.cpp"
+    "${MILK_ROOT}/modules/presentation/src/Puppet.cpp"
+    "${MILK_ROOT}/modules/presentation/src/CombatEffects.cpp"
+    "${MILK_ROOT}/modules/presentation/src/CombatMotion.cpp"
+)
 target_include_directories(MilkPresentation PUBLIC "${MILK_ROOT}/modules/presentation/include")
 target_link_libraries(MilkPresentation PUBLIC MilkViewModel ${_AX_CORE_LIB})
 if(ANDROID)

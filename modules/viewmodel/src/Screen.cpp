@@ -314,7 +314,7 @@ Button handPose(std::uint32_t id, float slot, float lift)
     return {{x - w / 2, y - h / 2, w, h}, Action::Select, id, angle};
 }
 
-void Game::drawHand(Screen& s, const std::vector<BattleCard>& hand) const
+void Game::drawHand(Screen& s, const std::vector<BattleCard>& hand, bool playback) const
 {
     const auto count = std::min(kVisibleCards, hand.size());
     if (!count)
@@ -340,6 +340,10 @@ void Game::drawHand(Screen& s, const std::vector<BattleCard>& hand) const
                      {
                          return std::abs(a.slot) > std::abs(b.slot);
                      });
+    if (playback)
+    {
+        return;
+    }
     for (const auto& card : s.hand)
     {
         s.buttons.push_back(handPose(card.id, card.slot, card.raised ? 1.0f : 0.0f));
@@ -390,7 +394,7 @@ void markTarget(Screen& s, Rect r)
 }
 } // namespace
 
-void Game::drawBattle(Screen& s) const
+void Game::drawBattle(Screen& s, bool playback) const
 {
     const auto& state = *mRun.battleState();
     const auto& hero = state.characters.front();
@@ -401,6 +405,15 @@ void Game::drawBattle(Screen& s) const
     const bool boss = node.kind == NodeKind::Boss;
     text(s, {201, 13, 266, 48}, node.name + "   ·   回合 " + to_string(state.turn), 21, kPaper);
 
+    // 一次标记刚刚绘制的整组节点，阴影和面板可由多块像素矩形组成。
+    auto tag = [&s, first = s.items.size()](int actor, ActorPart part) mutable
+    {
+        for (; first < s.items.size(); ++first)
+        {
+            s.items[first].actor = actor;
+            s.items[first].part = part;
+        }
+    };
     // 先绘制远处的飞行敌人，再绘制近处的地面单位，不改变逻辑目标顺序。
     for (std::size_t n = state.enemies.size(); n > 0; --n)
     {
@@ -418,10 +431,13 @@ void Game::drawBattle(Screen& s) const
         const int intentY = top - (flying ? 22 : 39);
         const int barWidth = flying ? 168 : 200;
         const int left = x - barWidth / 2;
-        const bool aim = canUse && targeted(*def);
+        const bool aim = !playback && canUse && targeted(*def);
+        const int actor = static_cast<int>(n);
         const Rect bounds{left - 13, intentY - 7, barWidth + 26, floor + 61 - intentY};
         shadow(s, x, floor, flying ? 109 : size - 24, flying);
+        tag(actor, ActorPart::Shadow);
         sprite(s, {x - size / 2, top, size, size}, boss ? "king" : (flying ? "bat" : "cap"));
+        tag(actor, ActorPart::Body);
         panel(s, {left, intentY, barWidth, 37}, kInk, aim ? kGold : kBorder);
         text(s,
              {left, intentY, barWidth, 36},
@@ -429,19 +445,25 @@ void Game::drawBattle(Screen& s) const
              19,
              kRose);
         panel(s, {left, floor + 10, barWidth, 38}, kInk, aim ? kGold : kBorder);
+        tag(actor, ActorPart::Hud);
         box(s,
             {left + 6, floor + 39, (barWidth - 12) * enemy.body.health / enemy.body.maxHealth, 5},
             kRose);
+        tag(actor, ActorPart::HealthBar);
         text(s, {left, floor + 9, barWidth, 31}, hp(enemy.body.health, enemy.body.maxHealth), 19);
+        tag(actor, ActorPart::HealthText);
         if (aim)
         {
             markTarget(s, bounds);
+            tag(actor, ActorPart::Hud);
             s.buttons.push_back({bounds, Action::Target, static_cast<std::uint32_t>(enemy.id)});
         }
     }
     const auto& avatar = kHeroes[mHeroIndex];
     shadow(s, 247, 362, mHeroIndex == 0 ? 145 : 200, false);
+    tag(0, ActorPart::Shadow);
     sprite(s, {131, 139, 232, 232}, avatar.sprite);
+    tag(0, ActorPart::Body);
     panel(s, {99, 376, 296, 43}, kInk, kBorder);
     text(s, {100, 376, 84, 43}, avatar.name, 22, kGold);
     box(s, {183, 385, 2, 25}, kBorder);
@@ -450,7 +472,13 @@ void Game::drawBattle(Screen& s) const
          "能量 " + to_string(hero.energy) + "   护盾 " + to_string(hero.body.shields),
          21,
          kMint);
+    tag(0, ActorPart::Hud);
 
+    if (playback)
+    {
+        drawHand(s, hero.hand, true);
+        return;
+    }
     if (state.phase == Phase::Grace)
     {
         panel(s, {270, 444, 740, 246}, kInk, kBorder);
@@ -486,7 +514,7 @@ void Game::drawBattle(Screen& s) const
         }
         button(s, {1089, 630, 175, 59}, "结束回合", Action::End, kGold);
     }
-    drawHand(s, hero.hand);
+    drawHand(s, hero.hand, false);
 }
 
 void Game::drawReward(Screen& s) const
@@ -574,6 +602,16 @@ void Game::drawOverlay(Screen& s) const
 
 Screen Game::screen() const
 {
+    return buildScreen(false);
+}
+
+Screen Game::battleFrame() const
+{
+    return mRun.state().phase == RunPhase::Battle ? buildScreen(true) : Screen{};
+}
+
+Screen Game::buildScreen(bool playback) const
+{
     Screen s;
     const auto& state = mRun.state();
     const bool fight = state.phase == RunPhase::Battle;
@@ -588,6 +626,8 @@ Screen Game::screen() const
         panel(s, {15, 11, 456, 53}, kInk, kBorder);
         sprite(s, {27, 16, 42, 42}, "heart");
         text(s, {68, 12, 124, 50}, hp(state.health, state.maxHealth), 22);
+        s.items.back().actor = 0;
+        s.items.back().part = ActorPart::HealthText;
         box(s, {197, 22, 2, 31}, kBorder);
         const auto& hero = mRun.battleState()->characters.front();
         button(s, {647, 11, 111, 50}, "抽牌 " + to_string(hero.drawPile.size()), Action::Draw);
@@ -616,7 +656,7 @@ Screen Game::screen() const
             drawMap(s);
             break;
         case RunPhase::Battle:
-            drawBattle(s);
+            drawBattle(s, playback);
             break;
         case RunPhase::Reward:
             drawReward(s);
@@ -636,7 +676,11 @@ Screen Game::screen() const
             break;
         }
     }
-    if (mOverlay)
+    if (playback)
+    {
+        s.buttons.clear();
+    }
+    else if (mOverlay)
     {
         drawOverlay(s);
     }

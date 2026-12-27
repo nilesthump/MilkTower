@@ -230,6 +230,157 @@ TEST_F(GameScreen, UntargetedCardsUseOnlyOneConfirmationForSelfAndAreaEffects)
     EXPECT_EQ(state.enemies[1].body.health, opening.enemies[1].body.health - 4);
 }
 
+TEST_F(GameScreen, BattleFrameKeepsTheRaisedCardAndBindsActorsWithoutTargetControls)
+{
+    mSetup.deck = {DefinitionId{2}, DefinitionId{3}};
+    Game game(mSetup, mNames);
+    EXPECT_TRUE(game.battleFrame().items.empty());
+    tap(game, Action::ChooseHero, 2);
+    tap(game, Action::Route, 11);
+    tap(game, Action::Select, 1);
+    const auto frame = game.battleFrame();
+    EXPECT_TRUE(frame.buttons.empty());
+    ASSERT_EQ(frame.hand.size(), 2U);
+    EXPECT_TRUE(frame.hand.back().raised);
+    EXPECT_EQ(frame.hand.back().id, 1U);
+    constexpr std::array names{"mouse", "cap", "bat"};
+    for (int actor = 0; actor < 3; ++actor)
+    {
+        const auto part = [&](ActorPart expected)
+        {
+            return std::ranges::find_if(frame.items,
+                                        [=](const Item& item)
+                                        {
+                                            return item.actor == actor && item.part == expected;
+                                        });
+        };
+        const auto body = part(ActorPart::Body);
+        ASSERT_NE(body, frame.items.end());
+        EXPECT_EQ(body->value, names[actor]);
+        EXPECT_NE(part(ActorPart::Shadow), frame.items.end());
+        EXPECT_NE(part(ActorPart::Hud), frame.items.end());
+        EXPECT_NE(part(ActorPart::HealthText), frame.items.end());
+        EXPECT_EQ(part(ActorPart::HealthBar) != frame.items.end(), actor != 0);
+    }
+    EXPECT_TRUE(has(game, Action::Target));
+    EXPECT_TRUE(game.takePlayback().empty());
+}
+
+TEST_F(GameScreen, PlaybackGroupsAreaWavesAndKeepsEnemySlotsAcrossDeathsAndVictory)
+{
+    auto& enemies = mSetup.nodes.front().enemies;
+    enemies.at(0).id = battle::EnemyId{31};
+    enemies.at(1).id = battle::EnemyId{7};
+    enemies.at(0).body.health = 2;
+    mSetup.deck = {DefinitionId{102}, DefinitionId{202}};
+    Game game(mSetup, mNames);
+    tap(game, Action::Route, 11);
+    tap(game, Action::Select, 1);
+    tap(game, Action::Use);
+    const auto state = *game.run().battleState();
+    const auto waves = game.takePlayback();
+    ASSERT_EQ(waves.size(), 2U);
+    EXPECT_EQ(waves[0].source, 0);
+    ASSERT_EQ(waves[0].impacts.size(), 2U);
+    EXPECT_EQ(waves[0].impacts[0].target, 1);
+    EXPECT_TRUE(waves[0].impacts[0].died);
+    EXPECT_EQ(waves[0].impacts[1].target, 2);
+    EXPECT_EQ(waves[0].impacts[1].hp, 16);
+    ASSERT_EQ(waves[1].impacts.size(), 1U);
+    EXPECT_EQ(waves[1].impacts[0].target, 2);
+    EXPECT_EQ(waves[1].impacts[0].hp, 14);
+    EXPECT_TRUE(game.takePlayback().empty());
+    EXPECT_EQ(*game.run().battleState(), state);
+
+    tap(game, Action::Select, 2);
+    const auto before = game.battleFrame();
+    tap(game, Action::Use);
+    ASSERT_EQ(game.run().state().phase, RunPhase::Reward);
+    EXPECT_TRUE(game.battleFrame().items.empty());
+    const auto bat = std::ranges::find(before.items, "bat", &Item::value);
+    ASSERT_NE(bat, before.items.end());
+    EXPECT_EQ(bat->actor, 2);
+    const auto last = game.takePlayback();
+    ASSERT_EQ(last.size(), 1U);
+    ASSERT_EQ(last[0].impacts.size(), 1U);
+    EXPECT_EQ(last[0].impacts[0].target, 2);
+    EXPECT_EQ(last[0].impacts[0].loss, 14);
+    EXPECT_TRUE(last[0].impacts[0].died);
+}
+
+TEST_F(GameScreen, PlaybackPreservesEachHitDeathReactionAndRevival)
+{
+    auto& body = mSetup.nodes.front().enemies.at(0).body;
+    body.health = 4;
+    body.shields = 1;
+    body.deathDamage = 2;
+    body.reviveHealth = 3;
+    mSetup.deck = {DefinitionId{1}, DefinitionId{3}};
+    Game game(mSetup, mNames);
+    tap(game, Action::Route, 11);
+    tap(game, Action::Select, 1);
+    tap(game, Action::Target, 1);
+    const auto beats = game.takePlayback();
+    constexpr std::array health{4, 2, 0, 38, 3, 1, 0, 36};
+    ASSERT_EQ(beats.size(), health.size());
+    for (std::size_t i = 0; i < beats.size(); ++i)
+    {
+        SCOPED_TRACE(i);
+        ASSERT_EQ(beats[i].impacts.size(), 1U);
+        const auto& hit = beats[i].impacts.front();
+        EXPECT_EQ(beats[i].source, (i == 3 || i == 4 || i == 7) ? 1 : 0);
+        EXPECT_EQ(hit.target, (i == 3 || i == 7) ? 0 : 1);
+        EXPECT_EQ(hit.hp, health[i]);
+        EXPECT_EQ(hit.maxHp, hit.target == 0 ? 40 : 16);
+        EXPECT_EQ(hit.died, i == 2 || i == 6);
+        EXPECT_EQ(hit.shield, i == 0);
+        EXPECT_EQ(hit.revived, i == 4);
+    }
+}
+
+TEST_F(GameScreen, PlaybackIncludesAutomaticEnemyTurnAndHeroDeathAfterCastingShield)
+{
+    mSetup.deck = {DefinitionId{201}, DefinitionId{2}};
+    mSetup.energy = 1;
+    mSetup.maxHealth = 4;
+    Game game(mSetup, mNames);
+    tap(game, Action::Route, 11);
+    tap(game, Action::Select, 1);
+    tap(game, Action::Use);
+    ASSERT_EQ(game.run().state().phase, RunPhase::Defeat);
+    const auto beats = game.takePlayback();
+    ASSERT_EQ(beats.size(), 3U);
+    EXPECT_EQ(beats[0].source, 0);
+    EXPECT_TRUE(beats[0].impacts.empty());
+    EXPECT_EQ(beats[0].shields, 1);
+    EXPECT_EQ(beats[1].source, 1);
+    ASSERT_EQ(beats[1].impacts.size(), 1U);
+    EXPECT_TRUE(beats[1].impacts[0].shield);
+    EXPECT_EQ(beats[1].impacts[0].hp, 4);
+    EXPECT_EQ(beats[2].source, 2);
+    ASSERT_EQ(beats[2].impacts.size(), 1U);
+    EXPECT_EQ(beats[2].impacts[0].target, 0);
+    EXPECT_EQ(beats[2].impacts[0].hp, 0);
+    EXPECT_TRUE(beats[2].impacts[0].died);
+}
+
+TEST_F(GameScreen, NextSubmissionReplacesUnreadPlaybackAndHealingUsesActualGain)
+{
+    mSetup.deck = {DefinitionId{203}, DefinitionId{2}};
+    Game game(mSetup, mNames);
+    tap(game, Action::Route, 11);
+    tap(game, Action::End);
+    tap(game, Action::Confirm);
+    EXPECT_EQ(game.run().state().health, 33);
+    tap(game, Action::Select, 1);
+    tap(game, Action::Use);
+    const auto cast = game.takePlayback();
+    ASSERT_EQ(cast.size(), 1U);
+    EXPECT_TRUE(cast.front().impacts.empty());
+    EXPECT_EQ(cast.front().heal, 7);
+    EXPECT_TRUE(game.takePlayback().empty());
+}
+
 TEST_F(GameScreen, EndCanBeUndoneAndConfirmationAdvancesOneTurn)
 {
     Game game(mSetup, mNames);
