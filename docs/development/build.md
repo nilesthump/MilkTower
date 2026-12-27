@@ -76,7 +76,7 @@ python tools/milk.py audit --subject "test(core): 增加战斗恢复属性测试
 python -B -m unittest discover -s tests/tools
 ```
 
-构建和依赖分析只使用 Python 标准库。完整审查和工具回归额外使用[固定版本的 Tree-sitter、C++ 语法包和 clang-format](../../tools/requirements.txt)。`--build-dir` 需要先用统一入口配置过的目录，也可省略。脚本把目标清单、源码实际引用与构建配置证据分开，详见[读图约定](../components.md)。报告默认放在 `build/review`，可用 `--output DIR` 修改。
+构建和依赖分析只使用 Python 标准库。完整审查和工具回归额外使用[固定版本的 Tree-sitter、C++ 语法包和 clang-format](../../tools/requirements.txt)。`--build-dir` 需要先用统一入口配置过的目录，也可省略。完整检查还会识别无实例字段、所有业务方法均为纯虚函数的接口，核对其 I 前缀。脚本把目标清单、源码实际引用与构建配置证据分开，详见[读图约定](../components.md)。报告默认放在 `build/review`，可用 `--output DIR` 修改。
 
 `audit` 使用标准库检查本地 Markdown 直接链接、标题锚点、ADR 原文与覆盖记录、源图和 SVG 的配对以及自主宏前缀。结果以 JSON 输出。传入 `--format` 会额外检查排版，需把安装的 clang-format 19.1.7 加入 PATH。传入 `--subject` 可复核一条待提交摘要，不读取或改动提交历史。图源实际内容和渲染图的一致性仍需人工对照。
 

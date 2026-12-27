@@ -152,7 +152,7 @@ struct Channel
     }
 };
 
-class LanLink final : public ports::Link
+class LanLink final : public ports::ILink
 {
 public:
     void host(std::uint16_t port) override;
@@ -393,7 +393,7 @@ std::optional<std::string> LanLink::receive()
 }
 
 // 只有工作线程访问 Asio。上层切换房间先同步清除旧状态，尚未发布的旧会话结果全部丢弃。
-class ThreadedLink final : public ports::Link
+class ThreadedLink final : public ports::ILink
 {
 public:
     ~ThreadedLink() override
@@ -614,12 +614,12 @@ private:
 };
 } // namespace
 
-std::unique_ptr<ports::Link> makeLink()
+std::unique_ptr<ports::ILink> makeLink()
 {
     return std::make_unique<LanLink>();
 }
 
-std::unique_ptr<ports::Link> makeThreadedLink()
+std::unique_ptr<ports::ILink> makeThreadedLink()
 {
     return std::make_unique<ThreadedLink>();
 }

@@ -63,8 +63,8 @@ protected:
             });
     }
 
-    std::unique_ptr<ports::Link> host = makeLink();
-    std::unique_ptr<ports::Link> guest = makeLink();
+    std::unique_ptr<ports::ILink> host = makeLink();
+    std::unique_ptr<ports::ILink> guest = makeLink();
     Endpoint room;
 };
 

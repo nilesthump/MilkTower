@@ -76,13 +76,14 @@ TEST_F(StoreFile, WritesInOrderAndDrainsBeforeDestruction)
     {
         Store store(mPath);
         EXPECT_EQ(store.restore().get().status, Status::NotFound);
-        execute("BEGIN IMMEDIATE");
+        // 测试连接仅充当闸门。用独占锁避免和等待写入的连接竞争共享锁升级。
+        ASSERT_NO_FATAL_FAILURE(execute("BEGIN EXCLUSIVE"));
         first = store.save(sample(8, Level::L3));
         second = store.save(sample(9));
         latest = store.restore();
         EXPECT_EQ(first.wait_for(10ms), std::future_status::timeout);
         EXPECT_EQ(latest.wait_for(0ms), std::future_status::timeout);
-        execute("COMMIT");
+        ASSERT_NO_FATAL_FAILURE(execute("COMMIT"));
     }
 
     ASSERT_TRUE(first.get().ok());
@@ -96,6 +97,25 @@ TEST_F(StoreFile, WritesInOrderAndDrainsBeforeDestruction)
     ASSERT_EQ(result.checkpoint.packages.size(), 1U);
     EXPECT_EQ(result.checkpoint.packages.front().data, "cards");
     EXPECT_EQ(reopened.restore("branch", Level::L3).get().checkpoint.revision, 8U);
+}
+
+TEST_F(StoreFile, BusyWriterDoesNotPublishAndCanRetrySameCheckpointAfterUnlock)
+{
+    Store store(mPath);
+    ASSERT_TRUE(store.save(sample(7)).get().ok());
+    ASSERT_NO_FATAL_FAILURE(execute("BEGIN IMMEDIATE"));
+    // 实际走 SQLite 的有界等待。等写者返回类型化失败再释放，排除两个写者同时升级锁。
+    const auto pending = sample(8, Level::L3);
+    const auto blocked = store.save(pending).get();
+    ASSERT_NO_FATAL_FAILURE(execute("ROLLBACK"));
+    EXPECT_EQ(blocked.status, Status::Busy) << blocked.detail;
+    const auto previous = store.restore().get();
+    ASSERT_TRUE(previous.ok()) << previous.detail;
+    EXPECT_EQ(previous.checkpoint.revision, 7U);
+    EXPECT_EQ(store.restore("branch", Level::L3).get().status, Status::NotFound);
+    const auto retry = store.save(pending).get();
+    ASSERT_TRUE(retry.ok()) << retry.detail;
+    EXPECT_EQ(store.restore("branch", Level::L3).get().checkpoint.revision, 8U);
 }
 
 TEST_F(StoreFile, OlderRoundsDoNotSupersedeANodeOrAnotherBranch)

@@ -81,7 +81,7 @@ struct Packet
 // 网络装配点同时注入传输和编解码，应用层不引用协议或套接字类型。
 struct Channel
 {
-    std::unique_ptr<Link> link;
+    std::unique_ptr<ILink> link;
     std::string (*encode)(const Packet&) = nullptr;
     std::optional<Packet> (*decode)(std::string_view) = nullptr;
 };

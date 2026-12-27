@@ -27,10 +27,10 @@ struct Endpoint
 
 /// 一条房主与客机之间的连接。所有入口只在同一线程调用，poll 非阻塞地推进收发。
 /// host、search、join 会关闭上一条连接。未调用这些入口时不监听端口。
-class Link
+class ILink
 {
 public:
-    virtual ~Link() = default;
+    virtual ~ILink() = default;
     virtual void host(std::uint16_t port) = 0;
     virtual void search(std::uint16_t port) = 0;
     virtual void join(Endpoint endpoint) = 0;

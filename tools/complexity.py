@@ -86,6 +86,7 @@ def class_metrics(node):
     if not body or not name:
         return None
     public = node.type == "struct_specifier"
+    pure = True
     bases, fields, methods, injected, business = [], 0, 0, 0, False
     for base in node.named_children:
         if base.type == "base_class_clause":
@@ -103,13 +104,15 @@ def class_metrics(node):
                         for arg in args)
             injected = max(injected, count)
         elif method and not method.startswith(("~", "operator")):
+            pure = pure and text(child.child_by_field_name("default_value")) == "0"
             methods += int(public)
             business = True
         elif child.type == "field_declaration" and not method:
             if not any(text(c) == "static" for c in child.named_children):
                 fields += len(child.children_by_field_name("declarator"))
     return {"name": name, "publicMethods": methods, "fields": fields, "bases": bases,
-            "injectionCandidates": injected, "dataOnly": not business}
+            "injectionCandidates": injected, "dataOnly": not business,
+            "pureInterface": pure and business and fields == 0}
 
 
 def flags(record, limits):

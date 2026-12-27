@@ -115,7 +115,7 @@ def impact(changes, scope, scan):
 
 
 def review_text(report):
-    lines = [f'源码目标数 {len(report["measured"])}，依赖违规 {len(report["violations"])} 条',
+    lines = [f'源码目标数 {len(report["measured"])}，检查违规 {len(report["violations"])} 条',
              *report["violations"]]
     lines.append("构建证据 " + ("已读取 File API" if "configured" in report else "未提供"))
     lines.extend(f'值类型人工核查 {e["where"]} {e["from"]} -> {e["to"]}'
@@ -159,6 +159,10 @@ def check(root, args):
     if not args.dependencies_only:
         from complexity import analyze
         report["metrics"] = analyze(root)
+        for item in report["metrics"]["classes"]:
+            name = item["name"]
+            if item["pureInterface"] and not (name.startswith("I") and name[1:2].isupper()):
+                report["violations"].append(f"{item['path']} 纯接口 {name} 缺少 I 前缀")
     lines, required = review_text(report)
     for name, (title, graph) in graphs.items():
         (output / (name + ".mmd")).write_text(graph_text(graph, title), "utf-8")

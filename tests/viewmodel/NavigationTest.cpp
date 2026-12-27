@@ -240,7 +240,7 @@ TEST(Navigation, NonDamageReactionsAndSummonMapToTheCorrectPlaybackSlots)
     EXPECT_EQ(game.run().state().phase, RunPhase::Battle);
 }
 
-class HostLink final : public ports::Link
+class HostLink final : public ports::ILink
 {
 public:
     void host(std::uint16_t) override

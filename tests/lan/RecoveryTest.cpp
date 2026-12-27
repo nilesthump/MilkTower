@@ -28,7 +28,7 @@ struct Cable
         bytes = codec.encode(*packet);
     }
 };
-class Socket final : public ports::Link
+class Socket final : public ports::ILink
 {
 public:
     Socket(Cable& cable, unsigned id)

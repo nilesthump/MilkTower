@@ -182,6 +182,16 @@ class Governance(WorkTree):
         with self.assertRaises(ValueError):
             configured_graph(self.root, {"MilkCore"})
 
+    def test_interface_analysis_excludes_destructors_and_concrete_methods(self):
+        self.copy("modules/ports/include/milk/ports/Examples.hpp", """
+            class IWriter { public: virtual ~IWriter() = default; virtual void save() = 0; };
+            class Mixed { public: virtual void save() = 0; void open() {} };
+            class Concrete { public: void save(); };
+            struct Record { int count = 0; };
+        """)
+        kinds = {c["name"]: c["pureInterface"] for c in analyze(self.root)["classes"]}
+        self.assertEqual(kinds, {"IWriter": True, "Mixed": False, "Concrete": False, "Record": False})
+
     def test_complexity_uses_syntax_instead_of_comments(self):
         self.copy("modules/core/src/rules/Metric.cpp", """
             struct Data { int a, b; };
