@@ -104,7 +104,8 @@ void Progress::observe(const Run& run, Room& room, bool force)
     {
         return;
     }
-    const bool online = room.phase() == RoomPhase::Active;
+    // 房主可能在提交后广播时才发现断线。保留已提交版本，供重连、另开分支或保存退出。
+    const bool online = room.phase() == RoomPhase::Active || room.canReconnect();
     if (!online && room.phase() != RoomPhase::Offline)
     {
         return;

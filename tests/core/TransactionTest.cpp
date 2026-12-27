@@ -217,6 +217,26 @@ TEST(BattleTransaction, IdentifiesFailingStepAndReactionPathWithoutPublishingHit
     }
 }
 
+TEST(BattleTransaction, RefusesContradictoryMixedCardProgress)
+{
+    auto setup = opening();
+    setup.cards[0].steps.push_back(Attack{1});
+    setup.budget = 1;
+    Battle battle = std::get<Battle>(Battle::create(setup));
+    ASSERT_EQ(battle.submit(kPlay).error, Error::BudgetExceeded);
+    const auto& original = battle.state();
+    ASSERT_EQ(original.pending.size(), 1U);
+    ASSERT_TRUE(original.pending.front().hasAppliedEffect);
+    ASSERT_TRUE(std::holds_alternative<Battle>(Battle::restore(setup.cards, original)));
+
+    auto invalid = original;
+    invalid.pending.front().hasAppliedEffect = false;
+    EXPECT_EQ(std::get<Error>(Battle::restore(setup.cards, invalid)), Error::InvalidSetup);
+    invalid = original;
+    invalid.pending.front().results.push_back(StepResult{});
+    EXPECT_EQ(std::get<Error>(Battle::restore(setup.cards, invalid)), Error::InvalidSetup);
+}
+
 TEST(BattleTransaction, ReportsActualDrawAndEffectiveHealing)
 {
     auto setup = opening();

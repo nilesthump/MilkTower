@@ -161,6 +161,53 @@ TEST_F(Recovery, SaveAndExitPersistsLatestL1AndReopensWithAllCards)
     EXPECT_EQ(host.run().controllers(), (std::vector<std::size_t>{0, 0}));
 }
 
+TEST_F(Recovery, FailedBroadcastPreservesHostCommitAndBranchOrigin)
+{
+    for (const auto action : {Action::SaveAndExit, Action::TakeOver})
+    {
+        SCOPED_TRACE(static_cast<int>(action));
+        Game host(mSetup, mNames, endpoint(0)), guest(mSetup, mNames, endpoint(1));
+        auto store = std::make_unique<storage::Store>(":memory:");
+        auto& database = *store;
+        host.attach(std::move(store),
+                    "rules",
+                    [&](std::string_view)
+                    {
+                        return std::optional<game::Content>{{mSetup, mNames}};
+                    });
+        start(host, guest);
+        press(host, Action::Route, 11);
+        sync(host, guest);
+        press(host, Action::Select);
+        const auto prior = host.room().revision();
+        // 传输层已断开，房主在下次轮询前提交出牌，直到广播时才发现断线。
+        mWire.disconnect();
+        press(host, Action::Target);
+        ASSERT_TRUE(host.room().canReconnect());
+        ASSERT_EQ(host.room().revision(), prior + 1);
+        const auto pending = *host.run().battleState();
+        const auto source = "lan-" + std::to_string(host.room().session().value);
+        const auto revision = host.room().revision() + 1;
+        press(host, action);
+        if (action == Action::SaveAndExit)
+        {
+            pump(host,
+                 guest,
+                 [&]
+                 {
+                     return host.room().phase() == RoomPhase::Offline;
+                 });
+            press(host, Action::Resume);
+        }
+        ASSERT_TRUE(host.run().battleState());
+        EXPECT_EQ(*host.run().battleState(), pending);
+        const auto branch = database.restore().get();
+        ASSERT_TRUE(branch.ok()) << branch.detail;
+        EXPECT_EQ(branch.checkpoint.parentRunId, source);
+        EXPECT_EQ(branch.checkpoint.parentRevision, revision);
+    }
+}
+
 TEST_F(Recovery, RequiredPartnersAndThreeDistinctHeroesAreValidatedAtTheRoomBoundary)
 {
     const auto original = game::bundle(MILK_CONTENT_DIR);

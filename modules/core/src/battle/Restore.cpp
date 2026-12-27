@@ -25,15 +25,21 @@ bool validProgress(const PendingAction& action, const CardDefinition& definition
     {
         return false;
     }
-    for (const auto& result : action.results)
+    bool applied = false;
+    for (std::size_t index = 0; index < action.results.size(); ++index)
     {
-        if (result.status < StepStatus::Applied || result.status > StepStatus::ConditionFailed ||
+        // 待执行队列只能保存首个延迟步骤之前的完整即时段，延迟段整体提交。
+        const auto& result = action.results[index];
+        if (delayed(definition, index) ||
+            (result.status != StepStatus::Applied &&
+             result.status != StepStatus::ConditionFailed) ||
             result.healthLoss < 0 || result.healthRestored < 0 || result.kills < 0)
         {
             return false;
         }
+        applied |= result.status == StepStatus::Applied;
     }
-    return true;
+    return applied == action.hasAppliedEffect;
 }
 } // namespace
 

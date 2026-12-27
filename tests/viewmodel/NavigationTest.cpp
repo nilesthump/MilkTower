@@ -181,6 +181,57 @@ TEST(Navigation, FifthSeatKeepsItsOwnSelectionUntilTheWindowChanges)
     }
 }
 
+Game endWithPendingAttack()
+{
+    auto setup = tower();
+    setup.scale = {{1, 100}};
+    setup.cards[0].steps = {battle::Attack{3, 2}};
+    Game game(setup, labels());
+    press(game, Action::TeamSize);
+    press(game, Action::Route);
+    press(game, Action::SwitchSeat, 1);
+    press(game, Action::Select, center(game));
+    press(game, Action::Target);
+    EXPECT_EQ(game.run().battleState()->pending.size(), 1U);
+    press(game, Action::EndAll);
+    return game;
+}
+
+TEST(Navigation, EndAllPreservesEarlierSeatsResolutionWhenLaterSeatsStillHaveEnergy)
+{
+    auto game = endWithPendingAttack();
+    const auto& state = *game.run().battleState();
+    ASSERT_EQ(state.phase, battle::Phase::Grace);
+    ASSERT_EQ(state.enemies.front().body.health, 6);
+    const auto beats = game.takePlayback();
+    ASSERT_EQ(beats.size(), 2U);
+    EXPECT_EQ(beats[0].source, 3);
+    EXPECT_EQ(beats[1].source, 3);
+    EXPECT_EQ(beats[0].impacts.at(0).hp, 9);
+    EXPECT_EQ(beats[1].impacts.at(0).hp, 6);
+}
+
+TEST(Navigation, SoloGraceTimeoutStartsFreshPlaybackEvenIfEndAllWasNotDrained)
+{
+    using namespace std::chrono_literals;
+    auto game = endWithPendingAttack();
+    std::chrono::steady_clock::time_point now{};
+    game.setClock(
+        [&]
+        {
+            return now;
+        });
+    Screen before;
+    game.tick(true, before);
+    now += 5s;
+    ASSERT_TRUE(game.tick(true, before));
+    ASSERT_EQ(game.run().battleState()->turn, 2U);
+    const auto beats = game.takePlayback();
+    ASSERT_EQ(beats.size(), 1U);
+    EXPECT_EQ(beats.front().source, 1);
+    EXPECT_EQ(beats.front().impacts.at(0).target, 0);
+}
+
 TEST(Navigation, GraceWaitsWhileSoloDialogIsOpenAndDiscardsOldFocusAfterNextTurn)
 {
     using namespace std::chrono_literals;

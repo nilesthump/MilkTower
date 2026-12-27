@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <string>
@@ -19,6 +20,36 @@
 
 namespace milk::application
 {
+namespace
+{
+battle::Update submitRound(battle::Battle& fight, const battle::Command& command)
+{
+    auto update = fight.submit(command);
+    if (update.error != battle::Error::BudgetExceeded)
+    {
+        return update;
+    }
+    // 重试上限只由本地驱动指定。再次失败保留诊断和已提交的即时段，禁止循环。
+    constexpr std::size_t kRetryBudget = 8192;
+    if (const auto* enemy = std::get_if<battle::AdvanceEnemy>(&command); enemy && !enemy->budget)
+    {
+        return fight.submit(battle::AdvanceEnemy{kRetryBudget});
+    }
+    if (!update.accepted || fight.state().phase != battle::Phase::Resolving)
+    {
+        return update;
+    }
+    auto retry = fight.submit(battle::RetryResolution{kRetryBudget});
+    auto& events = update.events;
+    events.insert(events.end(),
+                  std::make_move_iterator(retry.events.begin()),
+                  std::make_move_iterator(retry.events.end()));
+    retry.events = std::move(events);
+    retry.accepted = true;
+    return retry;
+}
+} // namespace
+
 void Run::addCard(std::size_t seat, battle::DefinitionId definition)
 {
     // 按战位交错分配实例编号，独立选择的到达次序不影响发牌。
@@ -198,7 +229,7 @@ battle::Update Run::submit(const battle::Command& command)
     {
         return {battle::Error::WrongPhase};
     }
-    auto update = mBattle->submit(command);
+    auto update = submitRound(*mBattle, command);
     const auto& battleState = mBattle->state();
     for (std::size_t seat = 0; seat < mSetup.seats; ++seat)
     {

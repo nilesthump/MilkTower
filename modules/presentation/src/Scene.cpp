@@ -193,6 +193,12 @@ public:
         }
         const int x = static_cast<int>(p.x);
         const int y = static_cast<int>(p.y);
+        // 演出期间转盘仍绘制在弹窗下方，弹窗坐标不能再次按底牌位置换算。
+        if (overlay(game.screen()))
+        {
+            game.tap(x, y);
+            return;
+        }
         // 吸附途中按当前画面命中，再映射到同一实例的静止位置。
         const Card* hit = nullptr;
         for (const auto& card : mCards)

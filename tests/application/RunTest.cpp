@@ -121,6 +121,77 @@ TEST(TowerRun, CarriesHealthAndRewardIntoBossBattleThenStopsAtVictory)
     EXPECT_FALSE(run.submit(AdvanceEnemy{}).accepted);
 }
 
+TEST(TowerRun, RetriesAnExpensiveRoundOnceWithoutReplayingTheImmediateDraw)
+{
+    auto setup = tower();
+    setup.handSize = 1;
+    setup.deck.assign(3, kSting);
+    setup.cards.front().steps = {Draw{1}, Shield{1}, Attack{1, 64}, GainEnergy{1}};
+    auto& guard = setup.nodes.front().enemies.front().body;
+    guard.reactions.assign(
+        64,
+        {ReactionKind::Counter, 0, 64, 1, 0, Condition::Always, ReactionEffect::Heal});
+    Tower run = std::get<Tower>(Tower::create(setup));
+    ASSERT_TRUE(run.enter(kGate));
+    const auto& opening = run.battleState()->characters.front();
+    const Play command{opening.id, opening.hand.front().id, kTarget};
+
+    // 每次命中都会触发 64 次自疗。仅反应就用满初始预算，手动续算作为对照。
+    auto control = std::get<Battle>(Battle::restore(setup.cards, *run.battleState()));
+    auto prefix = control.submit(command);
+    ASSERT_TRUE(prefix.accepted);
+    ASSERT_EQ(prefix.error, Error::BudgetExceeded);
+    ASSERT_EQ(control.state().phase, Phase::Resolving);
+    const auto retry = control.submit(RetryResolution{8192});
+    ASSERT_EQ(retry.error, Error::None);
+    prefix.events.insert(prefix.events.end(), retry.events.begin(), retry.events.end());
+
+    const auto result = run.submit(command);
+    ASSERT_TRUE(result.accepted);
+    ASSERT_EQ(result.error, Error::None);
+    EXPECT_FALSE(result.failedStep);
+    EXPECT_FALSE(result.failedAction);
+    EXPECT_TRUE(result.failureChain.empty());
+    EXPECT_EQ(result.events, prefix.events);
+    ASSERT_EQ(*run.battleState(), control.state());
+    EXPECT_EQ(run.battleState()->phase, Phase::Choosing);
+    EXPECT_EQ(run.battleState()->round, 2U);
+    const auto& hero = run.battleState()->characters.front();
+    EXPECT_EQ(hero.hand.size(), 1U);
+    EXPECT_EQ(hero.drawPile.size(), 1U);
+    EXPECT_EQ(hero.exhausted.size(), 1U);
+    EXPECT_EQ(hero.body.shields, 1);
+    EXPECT_EQ(hero.energy, 1);
+}
+
+TEST(TowerRun, KeepsOnlyImmediateEventsAndFinalDiagnosticWhenRetryIsExhausted)
+{
+    auto setup = tower();
+    setup.cards.front().steps = {Shield{1}, Attack{1, 64}, Attack{1, 64}};
+    auto& guard = setup.nodes.front().enemies.front().body;
+    guard.reactions.assign(
+        64,
+        {ReactionKind::Counter, 0, 128, 1, 0, Condition::Always, ReactionEffect::Heal});
+    Tower run = std::get<Tower>(Tower::create(setup));
+    ASSERT_TRUE(run.enter(kGate));
+    const auto result = strike(run);
+    ASSERT_TRUE(result.accepted);
+    ASSERT_EQ(result.error, Error::BudgetExceeded);
+    EXPECT_EQ(result.failedStep, 2U);
+    EXPECT_TRUE(result.failedAction);
+    EXPECT_FALSE(result.failureChain.empty());
+    ASSERT_EQ(result.events.size(), 2U);
+    EXPECT_TRUE(std::holds_alternative<Played>(result.events.front()));
+    EXPECT_TRUE(std::holds_alternative<StepFinished>(result.events.back()));
+    const auto& locked = *run.battleState();
+    EXPECT_EQ(locked.phase, Phase::Resolving);
+    EXPECT_EQ(locked.enemies.front().body.reactions.front().remaining, 128);
+    EXPECT_EQ(locked.characters.front().body.shields, 1);
+    EXPECT_EQ(locked.characters.front().energy, 0);
+    ASSERT_EQ(locked.pending.size(), 1U);
+    EXPECT_EQ(locked.pending.front().results.size(), 1U);
+}
+
 TEST(TowerRun, SkipsFirstRewardAndTakesADistinctCopyFromTheOtherBranch)
 {
     Tower run = std::get<Tower>(Tower::create(tower()));

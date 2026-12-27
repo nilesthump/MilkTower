@@ -196,7 +196,6 @@ std::string report(const Update& update)
 } // namespace
 bool Game::submit(const Command& command, std::size_t seat)
 {
-    mPlayback.clear();
     auto result = submitWithPlayback(mRun, command, mPlayback, seat);
     mMessage = report(result);
     if (!result.accepted)

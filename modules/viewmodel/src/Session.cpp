@@ -43,6 +43,7 @@ bool Game::applyAndPublish(std::size_t seat, ports::Intent intent)
 bool Game::apply(std::size_t seat, ports::Intent action)
 {
     using ports::Choice;
+    // 一次意图只重置一次播放队列。“全部结束”可能由前一席触发结算，再结束后续席位。
     mPlayback.clear();
     if (action.choice == Choice::GiveGold || action.choice == Choice::Deposit ||
         action.choice == Choice::Withdraw)
@@ -253,14 +254,7 @@ bool Game::updateGrace(Screen& before)
     }
     before = battleFrame();
     mGraceWindow = 0;
-    if (online())
-    {
-        dispatch({ports::Choice::Timeout});
-    }
-    else
-    {
-        submit(Expire{stamp}, mSeat);
-    }
+    dispatch({ports::Choice::Timeout});
     return true;
 }
 
