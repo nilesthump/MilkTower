@@ -3,6 +3,7 @@ project(MilkTower LANGUAGES CXX)
 
 set(CMAKE_CXX_EXTENSIONS OFF)
 include(CTest)
+include(FetchContent)
 
 function(milk_enable_warnings target)
     if(MSVC)
@@ -28,13 +29,41 @@ target_sources(MilkCore PUBLIC
 set_target_properties(MilkCore PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON)
 milk_enable_warnings(MilkCore)
 
-add_executable(MilkHeadless apps/headless/Main.cpp)
-target_link_libraries(MilkHeadless PRIVATE MilkCore)
+set(JSON_BuildTests OFF)
+set(JSON_Install OFF)
+set(JSON_SystemInclude ON)
+FetchContent_Declare(nlohmann_json
+    URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+    URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+    FIND_PACKAGE_ARGS 3.12.0 EXACT CONFIG
+)
+FetchContent_MakeAvailable(nlohmann_json)
+
+add_library(MilkContent STATIC
+    modules/content/src/CardFile.cpp
+    modules/content/src/RuleCatalog.cpp
+)
+target_link_libraries(MilkContent PUBLIC MilkCore PRIVATE nlohmann_json::nlohmann_json)
+target_sources(MilkContent PUBLIC
+    FILE_SET HEADERS BASE_DIRS modules/content/include
+    FILES modules/content/include/milk/content/RuleCatalog.hpp
+)
+set_target_properties(MilkContent PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON)
+milk_enable_warnings(MilkContent)
+
+add_executable(MilkHeadless apps/headless/Main.cpp apps/headless/Play.cpp)
+target_link_libraries(MilkHeadless PRIVATE MilkCore MilkContent)
 milk_enable_warnings(MilkHeadless)
+install(TARGETS MilkHeadless RUNTIME DESTINATION .)
+install(FILES third_party/nlohmann_json/LICENSE.MIT DESTINATION licenses/nlohmann_json)
+if(WIN32)
+    configure_file(apps/headless/Play.cmd Play.cmd @ONLY NEWLINE_STYLE CRLF)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/Play.cmd" DESTINATION .)
+endif()
+install(DIRECTORY content/cards DESTINATION content FILES_MATCHING PATTERN "*.json")
 
 if(BUILD_TESTING)
     # 可指定本地源码或使用已安装的同版本 GTest。仅在二者均不可用时拉取。
-    include(FetchContent)
     set(BUILD_GMOCK OFF)
     set(INSTALL_GTEST OFF)
     set(gtest_force_shared_crt ON)
@@ -52,6 +81,12 @@ if(BUILD_TESTING)
 
     include(GoogleTest)
     gtest_discover_tests(MilkCoreTests PROPERTIES TIMEOUT 15)
-    add_test(NAME MilkHeadless.Smoke COMMAND MilkHeadless)
+    add_executable(MilkContentTests tests/content/CatalogTest.cpp)
+    target_link_libraries(MilkContentTests PRIVATE MilkContent MilkCore GTest::gtest_main)
+    milk_enable_warnings(MilkContentTests)
+    gtest_discover_tests(MilkContentTests PROPERTIES TIMEOUT 15)
+
+    set(cards_dir "${CMAKE_CURRENT_SOURCE_DIR}/content/cards")
+    add_test(NAME MilkHeadless.Smoke COMMAND MilkHeadless --catalog "${cards_dir}")
     set_tests_properties(MilkHeadless.Smoke PROPERTIES TIMEOUT 15)
 endif()

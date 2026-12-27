@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "cards": [
+    {
+      "id": 1,
+      "name": "连刺",
+      "cost": 1,
+      "steps": [
+        { "type": "attack", "amount": 2, "hits": 5 },
+        { "type": "gainEnergy", "amount": 2 }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "重击",
+      "cost": 1,
+      "steps": [
+        { "type": "attack", "amount": 10 }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "击掌",
+      "cost": 1,
+      "steps": [
+        { "type": "attack", "amount": 3 },
+        { "type": "gainEnergy", "amount": 1, "team": true }
+      ]
+    }
+  ]
+}
