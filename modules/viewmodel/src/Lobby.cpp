@@ -1,0 +1,323 @@
+#include "milk/viewmodel/Game.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <string_view>
+#include <utility>
+
+namespace milk::viewmodel
+{
+namespace
+{
+using application::RoomPhase;
+constexpr std::uint16_t kPort = 37621;
+constexpr std::uint32_t kInk = 0x16152e, kSlate = 0x292747, kGold = 0xffd079, kMint = 0x82efc1,
+                        kPaper = 0xfff2d0, kEdge = 0x615a87;
+constexpr std::string_view kKeys = "123456789.0";
+constexpr std::size_t kPageSize = 4;
+
+std::optional<ports::Endpoint> parseAddress(std::string_view value)
+{
+    const auto colon = value.find(':');
+    const auto ip = value.substr(0, colon);
+    unsigned port = kPort;
+    auto number = [](std::string_view field, unsigned& out)
+    {
+        if (field.empty())
+        {
+            return false;
+        }
+        const auto* end = field.data() + field.size();
+        const auto parsed = std::from_chars(field.data(), end, out);
+        return parsed.ec == std::errc{} && parsed.ptr == end;
+    };
+    if (colon != value.npos && (!number(value.substr(colon + 1), port) || !port || port > 65535))
+    {
+        return {};
+    }
+    auto remain = ip;
+    for (int i = 0; i < 4; ++i)
+    {
+        auto dot = remain.find('.');
+        auto part = remain.substr(0, dot);
+        unsigned octet = 0;
+        if ((dot == remain.npos) != (i == 3) || !number(part, octet) || octet > 255 ||
+            (part.size() > 1 && part.front() == '0') || (!i && (!octet || octet >= 224)))
+        {
+            return {};
+        }
+        if (i != 3)
+        {
+            remain.remove_prefix(dot + 1);
+        }
+    }
+    return ports::Endpoint{std::string(ip), static_cast<std::uint16_t>(port)};
+}
+
+void box(Screen& s, Rect r, std::uint32_t color, int alpha = 255)
+{
+    s.items.push_back({Kind::Box, r, color, 0, {}, alpha});
+}
+
+void text(Screen& s, Rect r, std::string value, int size = 24, std::uint32_t color = kPaper)
+{
+    s.items.push_back({Kind::Text, r, color, size, std::move(value)});
+}
+
+void panel(Screen& s, Rect r, std::uint32_t fill = kInk, std::uint32_t edge = kEdge)
+{
+    box(s, {r.x + 4, r.y + 5, r.w, r.h}, 0x0b0923, 190);
+    box(s, r, edge);
+    box(s, {r.x + 3, r.y + 3, r.w - 6, r.h - 6}, fill);
+}
+
+void button(Screen& s,
+            Rect r,
+            std::string title,
+            Action action,
+            std::uint32_t color = kSlate,
+            std::uint32_t id = 0)
+{
+    panel(s, r, color, color == kSlate ? kEdge : kPaper);
+    text(s, r, std::move(title), 23, color == kSlate ? kPaper : kInk);
+    s.buttons.push_back({r, action, id});
+}
+
+void portrait(Screen& s, int x, std::size_t id, std::string caption, std::uint32_t color)
+{
+    panel(s, {x - 147, 193, 294, 275}, kSlate, color);
+    s.items.push_back({Kind::Sprite, {x - 96, 209, 192, 192}, 0, 0, kHeroes[id].sprite});
+    text(s, {x - 143, 405, 286, 49}, caption + "   " + kHeroes[id].name, 24, color);
+}
+
+void addressBook(Screen& s,
+                 const std::vector<ports::Endpoint>& rooms,
+                 std::size_t page,
+                 const std::string& address,
+                 const std::string& error)
+{
+    panel(s, {83, 137, 517, 510});
+    text(s, {90, 148, 500, 61}, "附近房间", 28, kMint);
+    if (rooms.empty())
+    {
+        text(s, {111, 268, 460, 58}, "正在搜索同一网络的房间…", 24);
+        text(s, {110, 327, 462, 90}, "搜索不到时，在右侧输入\n房主设备的局域网地址", 21, 0xc5c1ec);
+    }
+    for (std::size_t i = 0; i < kPageSize && i + page * kPageSize < rooms.size(); ++i)
+    {
+        const auto n = i + page * kPageSize;
+        const auto& entry = rooms[n];
+        button(s,
+               {120, 230 + static_cast<int>(i) * 78, 444, 63},
+               entry.ip + " : " + std::to_string(entry.port) + "    加入",
+               Action::Join,
+               kSlate,
+               static_cast<unsigned>(n));
+    }
+    if (page)
+    {
+        button(s, {116, 558, 128, 57}, "上一页", Action::Previous);
+    }
+    if (rooms.size() > (page + 1) * kPageSize)
+    {
+        button(s, {438, 558, 128, 57}, "下一页", Action::Next);
+    }
+    panel(s, {625, 137, 574, 510});
+    text(s,
+         {640, 146, 544, 37},
+         error.empty() ? "输入 IPv4 地址，默认端口 37621" : error,
+         20,
+         error.empty() ? kPaper : 0xff8694);
+    panel(s, {695, 188, 434, 55}, kSlate, kEdge);
+    text(s, {700, 190, 424, 49}, address + "_", 25, kGold);
+    for (int i = 0; i < 12; ++i)
+    {
+        button(s,
+               {765 + i % 3 * 116, 257 + i / 3 * 74, 100, 58},
+               i == 11 ? "删除" : std::string(1, kKeys[i]),
+               i == 11 ? Action::Erase : Action::Keypad,
+               kSlate,
+               i);
+    }
+    button(s, {675, 479, 73, 58}, ":", Action::Keypad, kSlate, 11);
+    button(s, {733, 561, 355, 61}, "直接连接", Action::Connect, kGold);
+}
+} // namespace
+
+void Game::drawLan(Screen& s) const
+{
+    s.items.push_back({Kind::Sprite, {0, 0, 1280, 720}, 0, 0, "tower"});
+    box(s, {0, 0, 1280, 720}, kInk, 126);
+    const auto phase = mRoom.phase();
+    const bool menu = phase == RoomPhase::Menu;
+    const bool lost = phase == RoomPhase::Lost;
+    const bool join = phase == RoomPhase::Search;
+    button(s, {37, 31, 161, 58}, menu || lost ? "返回单机" : "返回", Action::RoomBack);
+    text(s, {210, 23, 860, 75}, join ? "加入房间" : "局域网远征", 38, kGold);
+    if (join)
+    {
+        addressBook(s, mRoom.rooms(), mPage, mAddress, mLobbyError);
+        return;
+    }
+    panel(s, {187, 127, 906, 525}, kInk);
+    if (menu)
+    {
+        text(s, {195, 148, 890, 42}, "选择角色，与同一网络的队友一起爬塔", 24);
+        for (std::size_t i = 0; i < kHeroes.size(); ++i)
+        {
+            const int x = 225 + static_cast<int>(i) * 168;
+            const Rect tile{x, 224, 154, 190};
+            const bool own = i == mHeroIndex;
+            panel(s, tile, own ? 0x214559 : kSlate, own ? kMint : kEdge);
+            s.items.push_back({Kind::Sprite, {x + 13, 230, 128, 128}, 0, 0, kHeroes[i].sprite});
+            text(s, {x, 357, 154, 46}, kHeroes[i].name, 23, own ? kMint : kPaper);
+            s.buttons.push_back({tile, Action::ChooseHero, static_cast<unsigned>(i)});
+        }
+        button(s, {266, 472, 356, 75}, "创建房间", Action::Host, kGold);
+        button(s, {658, 472, 356, 75}, "加入房间", Action::Search, kMint);
+        text(s,
+             {202, 567, 876, 54},
+             "房主选路  ·  各自出牌  ·  共同结算  ·  独立选奖",
+             20,
+             0xbeb7ed);
+        return;
+    }
+    if (lost)
+    {
+        text(s, {200, 216, 880, 73}, "房间已关闭", 35, kGold);
+        text(s, {220, 306, 840, 84}, mRoom.notice());
+        button(s, {444, 467, 392, 74}, "重新组队", Action::Lan, kMint);
+        return;
+    }
+    if (phase == RoomPhase::Hosting || phase == RoomPhase::Connecting)
+    {
+        const bool hosting = phase == RoomPhase::Hosting;
+        const auto endpoint = mRoom.local();
+        portrait(s, 411, mHeroIndex, hosting ? "1P" : "2P", kMint);
+        text(s, {588, 223, 448, 67}, hosting ? "等待队友加入" : "正在连接房主", 30, kGold);
+        if (hosting)
+        {
+            text(s,
+                 {582, 298, 460, 57},
+                 endpoint.ip.empty() ? "端口 " + std::to_string(endpoint.port)
+                                     : endpoint.ip + " : " + std::to_string(endpoint.port),
+                 26,
+                 kMint);
+            text(s, {580, 355, 464, 78}, "请队友点击「加入房间」\n或输入本机的局域网地址", 20);
+        }
+        text(s, {216, 527, 848, 67}, "请保持两台设备连接同一局域网", 23, 0xbeb7ed);
+        return;
+    }
+    const auto team = mRoom.avatars();
+    const bool guest = mRoom.seat() != 0;
+    const bool ready = mRoom.readyToStart();
+    portrait(s, 444, team[0], guest ? "1P · 房主" : "1P · 我", guest ? kPaper : kMint);
+    portrait(s, 836, team[1], guest ? "2P · 我" : "2P · 队友", guest ? kMint : kPaper);
+    text(s, {550, 290, 180, 68}, "+", 36, kGold);
+    if (guest != ready)
+    {
+        button(s,
+               {437, 537, 406, 78},
+               guest ? "准备就绪" : "开始远征",
+               guest ? Action::Ready : Action::Begin,
+               kGold);
+    }
+    else
+    {
+        text(s, {220, 537, 840, 78}, guest ? "已准备，等待房主开始" : "等待队友准备", 25, kMint);
+    }
+}
+
+void Game::lobbyButton(Button button)
+{
+    const auto hero = static_cast<unsigned>(mHeroIndex);
+    mLobbyError.clear();
+    switch (button.action)
+    {
+        case Action::Lan:
+            if (mRun.seats() > 1)
+            {
+                resetSolo();
+            }
+            mRoom.open();
+            break;
+        case Action::ChooseHero:
+            if (button.id < kHeroes.size())
+            {
+                mHeroIndex = button.id;
+            }
+            break;
+        case Action::Host:
+            mRoom.host(kPort, ++mSetup.seed, hero, application::rulesChecksum(mSetup));
+            break;
+        case Action::Search:
+            mAddress.clear();
+            mPage = 0;
+            mRoom.search(kPort);
+            break;
+        case Action::Join:
+            if (button.id < mRoom.rooms().size())
+            {
+                mRoom.join(mRoom.rooms()[button.id], hero, application::rulesChecksum(mSetup));
+            }
+            break;
+        case Action::Previous:
+            if (mPage)
+            {
+                --mPage;
+            }
+            break;
+        case Action::Next:
+            ++mPage;
+            break;
+        case Action::Keypad:
+            if (mAddress.size() < 21)
+            {
+                mAddress += button.id < kKeys.size() ? kKeys[button.id] : ':';
+            }
+            break;
+        case Action::Erase:
+            if (!mAddress.empty())
+            {
+                mAddress.pop_back();
+            }
+            break;
+        case Action::Connect:
+            if (const auto address = parseAddress(mAddress))
+            {
+                mRoom.join(*address, hero, application::rulesChecksum(mSetup));
+            }
+            else
+            {
+                mLobbyError = "请检查 IPv4 地址和端口";
+            }
+            break;
+        case Action::Ready:
+            mRoom.ready();
+            break;
+        case Action::Begin:
+            mRoom.begin();
+            break;
+        case Action::RoomBack:
+            if (mRoom.phase() == RoomPhase::Lost || mRoom.phase() == RoomPhase::Menu)
+            {
+                if (mRun.seats() > 1)
+                {
+                    resetSolo();
+                }
+                else
+                {
+                    mRoom.leave();
+                }
+            }
+            else
+            {
+                mRoom.open();
+            }
+            break;
+        default:
+            break;
+    }
+    syncRoom();
+}
+} // namespace milk::viewmodel

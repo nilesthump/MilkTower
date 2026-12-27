@@ -2,6 +2,7 @@
 
 #include "milk/application/Run.hpp"
 #include "milk/content/RuleCatalog.hpp"
+#include "milk/network/Channel.hpp"
 #include "milk/presentation/Scene.hpp"
 #include "milk/viewmodel/Game.hpp"
 
@@ -54,7 +55,9 @@ std::shared_ptr<viewmodel::Game> start(ax::FileUtils& files)
     {
         names.emplace(card.id, catalog->name(card.id));
     }
-    return std::make_shared<viewmodel::Game>(std::move(setup), std::move(names));
+    return std::make_shared<viewmodel::Game>(std::move(setup),
+                                             std::move(names),
+                                             network::makeChannel());
 }
 } // namespace
 

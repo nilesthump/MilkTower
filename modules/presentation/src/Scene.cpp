@@ -430,6 +430,11 @@ ax::Scene* makeScene(std::shared_ptr<Game> game, std::string diagnostic)
     scene->schedule(
         [table, scene, game](float dt)
         {
+            viewmodel::Screen before;
+            if (game->tick(!table->wheel.busy() && !table->motion.playing(), before))
+            {
+                repaint(*scene, *game, *table, &before);
+            }
             table->wheel.update(dt);
             if (table->motion.update(dt))
             {

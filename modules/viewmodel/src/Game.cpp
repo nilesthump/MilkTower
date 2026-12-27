@@ -35,7 +35,8 @@ Run start(const application::RunSetup& setup)
 }
 
 // 仅保留提交前的战位和生命数据。提交可能直接进入奖励或终局，旧战场仍须播完。
-Update submitWithPlayback(Run& run, const Command& command, std::vector<Beat>& beats)
+Update
+submitWithPlayback(Run& run, const Command& command, std::vector<Beat>& beats, std::size_t seat)
 {
     struct Actor
     {
@@ -44,12 +45,21 @@ Update submitWithPlayback(Run& run, const Command& command, std::vector<Beat>& b
         Fighter body;
     };
     const auto& before = *run.battleState();
-    const auto& hero = before.characters.front();
+    const auto& hero = before.characters.at(seat);
     const auto initial = hero.body;
-    std::vector<Actor> actors{{hero.id, 0, hero.body}};
+    std::vector<Actor> actors{{before.characters[0].id, 0, before.characters[0].body}};
     for (const auto& enemy : before.enemies)
     {
         actors.push_back({enemy.id, static_cast<int>(actors.size()), enemy.body});
+    }
+    if (before.characters.size() > 1)
+    {
+        actors.push_back({before.characters[1].id, 3, before.characters[1].body});
+    }
+    std::map<ActionId, CharacterId> sources;
+    for (const auto& action : before.pending)
+    {
+        sources.emplace(action.id, action.source);
     }
     const auto actor = [&actors](UnitId id) -> Actor&
     {
@@ -102,17 +112,22 @@ Update submitWithPlayback(Run& run, const Command& command, std::vector<Beat>& b
         }
         else if (const auto* step = std::get_if<StepFinished>(&event))
         {
-            actors.front().body.health += step->result.healthRestored;
+            if (auto it = sources.find(step->action); it != sources.end())
+            {
+                actor(it->second).body.health += step->result.healthRestored;
+            }
         }
-        else if (std::holds_alternative<Played>(event))
+        else if (const auto* use = std::get_if<Played>(&event))
         {
+            sources.emplace(use->action, use->source);
             played = true;
         }
     }
     if (played && first == beats.size())
     {
-        const auto& body = run.battleState()->characters.front().body;
-        beats.push_back({0, {}, body.health - initial.health, body.shields - initial.shields});
+        const auto& body = run.battleState()->characters.at(seat).body;
+        beats.push_back(
+            {seat == 0 ? 0 : 3, {}, body.health - initial.health, body.shields - initial.shields});
     }
     return result;
 }
@@ -189,10 +204,11 @@ bool Button::contains(int x, int y) const
            std::abs(dy * std::cos(radians) - dx * std::sin(radians)) <= rect.h * 0.5f;
 }
 
-Game::Game(application::RunSetup setup, Names names)
+Game::Game(application::RunSetup setup, Names names, ports::Channel channel)
     : mSetup(std::move(setup)),
       mNames(std::move(names)),
-      mRun(start(mSetup))
+      mRun(start(mSetup)),
+      mRoom(std::move(channel))
 {
     for (const auto& item : mSetup.cards)
     {
@@ -224,7 +240,7 @@ const BattleCard* Game::selected() const
     {
         return nullptr;
     }
-    const auto& hand = mRun.battleState()->characters.front().hand;
+    const auto& hand = localHero().hand;
     const auto pos = std::ranges::find(hand, *mSelected, &BattleCard::id);
     return pos == hand.end() ? nullptr : &*pos;
 }
@@ -254,7 +270,17 @@ bool Game::rotateHand(int steps)
     {
         return false;
     }
-    const auto count = static_cast<std::int64_t>(state->characters.front().hand.size());
+    if (online() &&
+        (mWaiting || localHero().hasEnded || localHero().hasSkipped || !localHero().body.health ||
+         std::ranges::any_of(state->pending,
+                             [&](const auto& a)
+                             {
+                                 return a.source == localHero().id;
+                             })))
+    {
+        return false;
+    }
+    const auto count = static_cast<std::int64_t>(localHero().hand.size());
     if (count < 2 || steps % count == 0)
     {
         return false;
@@ -267,6 +293,11 @@ bool Game::rotateHand(int steps)
 
 void Game::back()
 {
+    if (inLobby())
+    {
+        lobbyButton({{}, Action::RoomBack});
+        return;
+    }
     if (mOverlay)
     {
         mOverlay.reset();
@@ -278,27 +309,33 @@ void Game::back()
         return;
     }
     const auto* state = mRun.battleState();
-    if (state && state->phase == Phase::Grace && state->characters.front().hasEnded)
+    if (state && state->phase == Phase::Grace && localHero().hasEnded)
     {
-        submit(UndoEnd{state->characters.front().id});
+        handle({{}, Action::Undo});
     }
 }
 
-void Game::submit(const Command& command)
+bool Game::submit(const Command& command, std::size_t seat)
 {
     mPlayback.clear();
-    auto result = submitWithPlayback(mRun, command, mPlayback);
+    auto result = submitWithPlayback(mRun, command, mPlayback, seat);
     mMessage = report(result);
     if (!result.accepted)
     {
-        return;
+        return false;
     }
-    mSelected.reset();
-    mHandStart = 0;
     if (mRun.state().phase == RunPhase::Battle && mRun.battleState()->phase == Phase::EnemyTurn)
     {
-        mMessage += "   敌方行动" + report(submitWithPlayback(mRun, AdvanceEnemy{}, mPlayback));
+        mMessage +=
+            "   敌方行动" + report(submitWithPlayback(mRun, AdvanceEnemy{}, mPlayback, seat));
     }
+    if (seat == mSeat || mRun.state().phase != RunPhase::Battle ||
+        mRun.battleState()->phase != Phase::Choosing || !selected())
+    {
+        mSelected.reset();
+        mHandStart = 0;
+    }
+    return true;
 }
 
 void Game::play(std::optional<EnemyId> target)
@@ -306,13 +343,71 @@ void Game::play(std::optional<EnemyId> target)
     if (const auto* instance = selected())
     {
         const auto name = mNames.at(instance->definition);
-        submit(Play{mRun.battleState()->characters.front().id, instance->id, target});
+        submit(Play{localHero().id, instance->id, target});
         mMessage = name + "   " + mMessage;
     }
 }
 
 void Game::handle(Button button)
 {
+    if (inLobby() || button.action == Action::Lan)
+    {
+        lobbyButton(button);
+        return;
+    }
+    if (online())
+    {
+        using ports::Choice;
+        ports::Intent action;
+        switch (button.action)
+        {
+            case Action::Route:
+                action = {Choice::Route, button.id};
+                break;
+            case Action::Target:
+            case Action::Use:
+                if (!selected())
+                {
+                    return;
+                }
+                action = {Choice::Play,
+                          static_cast<std::uint32_t>(selected()->id),
+                          button.action == Action::Target ? button.id : 0};
+                break;
+            case Action::End:
+                action.choice = Choice::End;
+                break;
+            case Action::Pass:
+                action.choice = Choice::Pass;
+                break;
+            case Action::Undo:
+                action.choice = Choice::Undo;
+                break;
+            case Action::Confirm:
+                action.choice = Choice::Confirm;
+                break;
+            case Action::Take:
+                action = {Choice::Take, button.id};
+                break;
+            case Action::Skip:
+                action.choice = Choice::Skip;
+                break;
+            default:
+                break;
+        }
+        if (action.choice != Choice::Empty)
+        {
+            mRoom.submit(action,
+                         mRun,
+                         [this](auto seat, auto intent)
+                         {
+                             return apply(seat, intent);
+                         });
+            syncRoom();
+            return;
+        }
+    }
+
     const auto* state = mRun.battleState();
     switch (button.action)
     {
@@ -343,7 +438,7 @@ void Game::handle(Button button)
                 mSelected.reset();
                 break;
             }
-            const auto& hand = state->characters.front().hand;
+            const auto& hand = localHero().hand;
             const auto pos = std::ranges::find(hand, CardId{button.id}, &BattleCard::id);
             if (pos != hand.end())
             {
@@ -365,10 +460,10 @@ void Game::handle(Button button)
             back();
             break;
         case Action::End:
-            submit(EndTurn{state->characters.front().id});
+            submit(EndTurn{localHero().id});
             break;
         case Action::Undo:
-            submit(UndoEnd{state->characters.front().id});
+            submit(UndoEnd{localHero().id});
             break;
         case Action::Confirm:
             submit(Expire{state->window});
@@ -392,6 +487,7 @@ void Game::handle(Button button)
         case Action::Draw:
         case Action::Discard:
         case Action::Exhaust:
+        case Action::Leave:
         case Action::Restart:
         case Action::Inspect:
             mOverlay = button.action;
@@ -415,24 +511,164 @@ void Game::handle(Button button)
             break;
         }
         case Action::NewRun:
-            ++mSetup.seed;
-            mRun = start(mSetup);
-            mPlayback.clear();
-            mMessage.clear();
-            mSelected.reset();
-            mOverlay.reset();
-            mHandStart = 0;
+            resetSolo();
+            break;
+        default:
             break;
     }
+}
+
+void Game::resetSolo()
+{
+    mRoom.leave();
+    ++mSetup.seed;
+    mRun = start(mSetup);
+    mSeat = 0;
+    mMessage.clear();
+    mSelected.reset();
+    mOverlay.reset();
+    mPlayback.clear();
+    mHandStart = 0;
+    syncRoom();
+}
+
+bool Game::apply(std::size_t seat, ports::Intent action)
+{
+    using ports::Choice;
+    if (action.choice == Choice::Route)
+    {
+        if (seat || !mRun.enter(action.object))
+        {
+            return false;
+        }
+        mMessage.clear();
+        mHandStart = 0;
+        return true;
+    }
+    if (action.choice == Choice::Take || action.choice == Choice::Skip)
+    {
+        std::optional<DefinitionId> choice;
+        if (action.choice == Choice::Take)
+        {
+            choice = DefinitionId{action.object};
+        }
+        return mRun.reward(seat, choice);
+    }
+    const auto& state = *mRun.battleState();
+    const auto& hero = state.characters.at(seat);
+    const auto id = hero.id;
+    switch (action.choice)
+    {
+        case Choice::Play:
+        {
+            const CardId instance{action.object};
+            const auto found = std::ranges::find(hero.hand, instance, &BattleCard::id);
+            if (found == hero.hand.end())
+            {
+                return false;
+            }
+            const auto name = mNames.at(found->definition);
+            std::optional<EnemyId> enemy;
+            if (action.target)
+            {
+                enemy = EnemyId{action.target};
+            }
+            if (!submit(Play{id, instance, enemy}, seat))
+            {
+                return false;
+            }
+            mMessage = name + "  " + mMessage;
+            return true;
+        }
+        case Choice::Pass:
+            return submit(Skip{id}, seat);
+        case Choice::End:
+            return submit(EndTurn{id}, seat);
+        case Choice::Undo:
+            return submit(UndoEnd{id}, seat);
+        case Choice::Confirm:
+            return submit(Expire{state.window}, seat);
+        default:
+            return false;
+    }
+}
+
+bool Game::online() const
+{
+    return mRoom.phase() == application::RoomPhase::Active;
+}
+bool Game::inLobby() const
+{
+    return !online() && mRoom.phase() != application::RoomPhase::Offline;
+}
+const application::RunState& Game::localState() const
+{
+    return mRun.state(mSeat);
+}
+const Character& Game::localHero() const
+{
+    return mRun.battleState()->characters.at(mSeat);
+}
+const application::Room& Game::room() const
+{
+    return mRoom;
+}
+
+void Game::syncRoom()
+{
+    if (online() && mRun.seats() == 1)
+    {
+        auto setup = mSetup;
+        setup.seed = mRoom.seed();
+        setup.seats = 2;
+        mRun = start(setup);
+        mSeat = mRoom.seat();
+        mAvatars = mRoom.avatars();
+        mHeroIndex = mAvatars[mSeat];
+        mMessage.clear();
+        mSelected.reset();
+        mHandStart = 0;
+    }
+    mNotice = mRoom.notice();
+    mWaiting = mRoom.waiting();
+    mConfirmed = mRoom.confirmed(mSeat);
+    mPeerConfirmed = mRoom.confirmed(1 - mSeat);
+}
+
+bool Game::tick(bool canDeliver, Screen& before)
+{
+    if (!mRoom.poll(canDeliver,
+                    mRun,
+                    [&](auto seat, auto intent)
+                    {
+                        before = battleFrame();
+                        const bool accepted = apply(seat, intent);
+                        if (accepted &&
+                            (mRun.state().phase != RunPhase::Battle || !mPlayback.empty() ||
+                             (mOverlay == Action::Inspect && !selected())))
+                        {
+                            mOverlay.reset();
+                        }
+                        return accepted;
+                    }))
+    {
+        return false;
+    }
+    syncRoom();
+    if (inLobby())
+    {
+        mPlayback.clear();
+    }
+    return true;
 }
 
 std::vector<BattleCard> Game::pile() const
 {
     if (mOverlay == Action::Deck)
     {
-        return mRun.state().deck;
+        return localState().deck;
     }
-    const auto& hero = mRun.battleState()->characters.front();
+    const auto& hero = localHero();
     if (mOverlay == Action::Discard)
     {
         return hero.discard;

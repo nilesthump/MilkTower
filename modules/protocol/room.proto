@@ -1,0 +1,17 @@
+syntax = "proto3";
+package milk.lan.v1;
+
+// 本版封闭字段集，修改字段或语义时提升协议版本。
+message Frame {
+  uint32 version = 1;
+  uint32 kind = 2;
+  uint64 session = 3;
+  uint64 sequence = 4;
+  uint64 revision = 5;
+  uint64 window = 6;
+  uint64 checksum = 7;
+  uint32 seat = 8;
+  uint32 choice = 9;
+  uint32 object = 10;
+  uint32 target = 11;
+}

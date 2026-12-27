@@ -1,5 +1,7 @@
 # 构建拓扑与仓库规划
 
+网络模块从固定 SHA-256 的源码归档取得 standalone Asio 1.30.2。离线配置传入 FETCHCONTENT_SOURCE_DIR_ASIO 指向包含 asio/include 的源码根目录。
+
 [模块定义](../components.md) · [编码规范](cpp.md) · [验证矩阵](testing.md)
 
 ## 构建图形客户端

@@ -3,6 +3,7 @@
 #include "milk/core/Battle.hpp"
 #include "milk/core/BattleTypes.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -40,6 +41,7 @@ struct RunSetup
     int maxHealth = 40;
     int energy = 3;
     int handSize = 5;
+    std::size_t seats = 1;
 };
 
 enum class RunPhase
@@ -61,9 +63,12 @@ struct RunState
     std::vector<NodeId> path{};
     std::vector<NodeId> choices{};
     std::vector<battle::DefinitionId> rewards{};
+    // 未确认与已确认跳过都没有卡牌，需要单独保存确认标志。
+    bool rewardConfirmed = false;
+    std::optional<battle::DefinitionId> rewardChoice{};
 };
 
-/// 单机逻辑线程独占。所有查询只借用到下一次操作，失败的选路与领奖不改变状态。
+/// 单机或房主的逻辑线程独占。查询只借用到下一次操作，失败的选路与领奖不改变状态。
 class Run
 {
 public:
@@ -74,10 +79,16 @@ public:
     [[nodiscard]] bool enter(NodeId id);
     /// 主动结束的缓冲、撤销及敌方行动均由宿主逐步提交。
     [[nodiscard]] battle::Update submit(const battle::Command& command);
-    /// 从候选中选一张加入永久牌组，空值跳过。仅可提交一次。
+    /// 无战位参数时操作首位。每个战位可选一张或用空值跳过，全部确认后统一发放。
     [[nodiscard]] bool reward(std::optional<battle::DefinitionId> choice);
+    [[nodiscard]] bool reward(std::size_t seat, std::optional<battle::DefinitionId> choice);
+    /// 当前奖励阶段该战位是否已经确认。非法战位和非奖励阶段返回 false。
+    [[nodiscard]] bool rewarded(std::size_t seat) const;
 
+    [[nodiscard]] std::size_t seats() const;
     [[nodiscard]] const RunState& state() const;
+    /// 战位从 0 开始，越界抛出 std::out_of_range。队伍共享路线，各自持有牌组和生命值。
+    [[nodiscard]] const RunState& state(std::size_t seat) const;
     [[nodiscard]] const std::vector<Node>& nodes() const;
     [[nodiscard]] const Node* findNode(NodeId id) const;
     /// 战后领奖与终局保留最后一帧，地图上返回空指针。
@@ -90,7 +101,7 @@ private:
     void offerRewards(NodeId id);
 
     RunSetup mSetup;
-    RunState mState;
+    std::vector<RunState> mStates;
     std::optional<battle::Battle> mBattle;
 };
 } // namespace milk::application

@@ -138,7 +138,7 @@ void CombatMotion::number(int id, const std::string& text, int strike, bool guar
     value->setColor(guarded ? ax::Color3B(132, 255, 240) : ax::Color3B(255, 237, 137));
     mInk->addChild(value);
     const auto where = mActors.at(id).puppet.center();
-    const float side = id == 0 || where.x > 1000 ? 1 : -1;
+    const float side = id == 0 || id == 3 || where.x > 1000 ? 1 : -1;
     mNumbers.push_back({value, where + Vec2(side * (87.f + strike % 2 * 40), 45), mTime});
 }
 
@@ -219,7 +219,8 @@ void CombatMotion::sample(Cue& cue)
     }
     const auto& body = source.puppet;
     const auto from =
-        body.center() + Vec2(cue.beat.source == 0 ? 155 : -141, body.name() == "bat" ? -10 : 31);
+        body.center() + Vec2((cue.beat.source == 0 || cue.beat.source == 3) ? 155 : -141,
+                             body.name() == "bat" ? -10 : 31);
     for (const auto& hit : cue.beat.impacts)
     {
         auto& target = mActors.at(hit.target);
@@ -249,7 +250,7 @@ void CombatMotion::sample(Cue& cue)
         if (hit.died && after >= .1f && after <= kFallTime + .1f + .14f)
         {
             pose.fall = ratio((after - .1f) / kFallTime);
-            drawFall(*mInk, target.puppet.foot(), pose.fall, hit.target == 0);
+            drawFall(*mInk, target.puppet.foot(), pose.fall, hit.target == 0 || hit.target == 3);
             if (pose.fall >= .95f)
             {
                 target.visible = false;

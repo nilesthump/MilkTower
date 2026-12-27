@@ -1,5 +1,7 @@
 # 模块及依赖方向
 
+首版联机由 MilkPorts 隔离对等连接和操作意图，MilkProtocol 读写线格式，MilkNetwork 适配 Asio，MilkApplication 的 Room 校验提交，MilkViewModel 驱动房间界面。
+
 [总体架构](architecture.md) · [目标依赖清单](contracts/modules.json) · [命令与执行契约](contracts/session.md) · [工程规划](development/build.md)
 
 ## 从构建目标看边界

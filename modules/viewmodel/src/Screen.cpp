@@ -190,7 +190,7 @@ void Game::drawCard(Screen& s, DefinitionId id, int x, int y, bool active) const
 
 void Game::drawMap(Screen& s) const
 {
-    const auto& run = mRun.state();
+    const auto& run = localState();
     struct Point
     {
         int x, y;
@@ -221,7 +221,19 @@ void Game::drawMap(Screen& s) const
              " 层",
          23,
          kLilac);
-    sprite(s, {48, 199, 188, 188}, kHeroes[mHeroIndex].sprite);
+    if (online())
+    {
+        sprite(s, {38, 211, 140, 140}, kHeroes[mAvatars[1]].sprite);
+        sprite(s, {95, 311, 166, 166}, kHeroes[mAvatars[0]].sprite);
+    }
+    else
+    {
+        sprite(s, {48, 199, 188, 188}, kHeroes[mHeroIndex].sprite);
+        if (run.path.empty())
+        {
+            button(s, {42, 409, 200, 66}, "局域网联机", Action::Lan, kMint);
+        }
+    }
     for (std::size_t i = 0; i < floors.size(); ++i)
     {
         const int x = 361 + static_cast<int>(i) * 746 /
@@ -267,11 +279,34 @@ void Game::drawMap(Screen& s) const
         std::string label = rest ? "回复 " + to_string(node.heal) + " 生命"
                                  : (boss ? "首领" : "战斗 × " + to_string(node.enemies.size()));
         text(s, {x - 80, y + 34, 160, 30}, done ? "已通过" : label, 19, open ? kWhite : kLilac);
-        if (open)
+        if (open && (!online() || (mSeat == 0 && !mWaiting)))
         {
             s.buttons.push_back({tile, Action::Route, node.id});
             box(s, {x - 57, y + 73, 114, 5}, kGold);
         }
+    }
+    if (online())
+    {
+        box(s, {0, 595, 1280, 125}, kInk, 230);
+        box(s, {0, 595, 1280, 3}, kBorder);
+        for (std::size_t seat = 0; seat < mAvatars.size(); ++seat)
+        {
+            const auto& member = mRun.state(seat);
+            const auto& avatar = kHeroes[mAvatars[seat]];
+            const int x = 24 + 306 * static_cast<int>(seat);
+            panel(s, {x, 613, 288, 87}, kBlue, seat == mSeat ? kMint : kBorder);
+            sprite(s, {x + 10, 621, 70, 70}, avatar.sprite);
+            text(s,
+                 {x + 80, 622, 200, 32},
+                 std::string(seat == 0 ? "1P  " : "2P  ") + avatar.name +
+                     (seat == mSeat ? "  ·  我" : ""),
+                 21,
+                 seat == mSeat ? kMint : kPaper);
+            text(s, {x + 80, 655, 200, 34}, "生命  " + hp(member.health, member.maxHealth), 20);
+        }
+        const auto hint = mSeat == 0 ? "点击金色地点，为队伍选路" : "等待房主选路";
+        text(s, {650, 605, 602, 102}, mNotice.empty() ? hint : mNotice, 25, kGold);
+        return;
     }
     if (run.path.empty())
     {
@@ -392,28 +427,26 @@ void markTarget(Screen& s, Rect r)
         }
     }
 }
-} // namespace
 
-void Game::drawBattle(Screen& s, bool playback) const
+// 一次标记刚刚绘制的整组节点。死亡后的状态栏不再绑定已消失的精灵。
+struct Parts
 {
-    const auto& state = *mRun.battleState();
-    const auto& hero = state.characters.front();
-    const auto* chosen = selected();
-    const auto* def = chosen ? &card(chosen->definition) : nullptr;
-    const bool canUse = def && def->cost <= hero.energy;
-    const auto& node = *mRun.findNode(mRun.state().path.back());
-    const bool boss = node.kind == NodeKind::Boss;
-    text(s, {201, 13, 266, 48}, node.name + "   ·   回合 " + to_string(state.turn), 21, kPaper);
+    Screen& screen;
+    std::size_t first = screen.items.size();
 
-    // 一次标记刚刚绘制的整组节点，阴影和面板可由多块像素矩形组成。
-    auto tag = [&s, first = s.items.size()](int actor, ActorPart part) mutable
+    void operator()(int actor, ActorPart part)
     {
-        for (; first < s.items.size(); ++first)
+        for (; first < screen.items.size(); ++first)
         {
-            s.items[first].actor = actor;
-            s.items[first].part = part;
+            screen.items[first].actor = actor;
+            screen.items[first].part = part;
         }
-    };
+    }
+};
+
+void drawEnemies(Screen& s, const BattleState& state, bool boss, bool aim)
+{
+    Parts tag{s};
     // 先绘制远处的飞行敌人，再绘制近处的地面单位，不改变逻辑目标顺序。
     for (std::size_t n = state.enemies.size(); n > 0; --n)
     {
@@ -431,7 +464,6 @@ void Game::drawBattle(Screen& s, bool playback) const
         const int intentY = top - (flying ? 22 : 39);
         const int barWidth = flying ? 168 : 200;
         const int left = x - barWidth / 2;
-        const bool aim = !playback && canUse && targeted(*def);
         const int actor = static_cast<int>(n);
         const Rect bounds{left - 13, intentY - 7, barWidth + 26, floor + 61 - intentY};
         shadow(s, x, floor, flying ? 109 : size - 24, flying);
@@ -459,8 +491,90 @@ void Game::drawBattle(Screen& s, bool playback) const
             s.buttons.push_back({bounds, Action::Target, static_cast<std::uint32_t>(enemy.id)});
         }
     }
-    const auto& avatar = kHeroes[mHeroIndex];
-    shadow(s, 247, 362, mHeroIndex == 0 ? 145 : 200, false);
+}
+
+bool registered(const BattleState& state, const Character& hero)
+{
+    return std::ranges::find(state.pending, hero.id, &PendingAction::source) != state.pending.end();
+}
+
+const char* choiceStatus(const BattleState& state, const Character& hero)
+{
+    if (!hero.body.health)
+    {
+        return "已倒下";
+    }
+    if (hero.hasEnded)
+    {
+        return "已结束";
+    }
+    if (hero.hasSkipped)
+    {
+        return "已跳过";
+    }
+    if (registered(state, hero))
+    {
+        return "已登记";
+    }
+    if (state.phase == Phase::Grace || hero.hand.empty())
+    {
+        return "等待";
+    }
+    return "选牌中";
+}
+
+void drawPartner(Screen& s,
+                 const BattleState& state,
+                 std::size_t seat,
+                 const Hero& avatar,
+                 bool local)
+{
+    const auto& hero = state.characters[seat];
+    const int x = seat == 0 ? 327 : 116;
+    const int floor = seat == 0 ? 325 : 282;
+    const int size = seat == 0 ? 192 : 164;
+    const int width = 198;
+    const int left = x - width / 2;
+    const int top = floor + 10;
+    const bool alive = hero.body.health > 0;
+    const int actor = !alive ? -1 : (seat == 0 ? 0 : 3);
+    const auto accent = local ? kMint : kPaper;
+    Parts tag{s};
+    if (alive)
+    {
+        shadow(s, x, floor, size * 3 / 4, false);
+        tag(actor, ActorPart::Shadow);
+        sprite(s, {x - size / 2, floor - size + 7, size, size}, avatar.sprite);
+        tag(actor, ActorPart::Body);
+    }
+    panel(s, {left, top, width, 83}, local ? 0x153546 : kInk, local ? kMint : kBorder);
+    text(s,
+         {left + 3, top + 2, width - 6, 27},
+         std::string(seat == 0 ? "1P " : "2P ") + avatar.name + "  ·  " + choiceStatus(state, hero),
+         18,
+         alive ? accent : kRose);
+    text(s,
+         {left + 3, top + 51, width - 6, 28},
+         "能量 " + to_string(hero.energy) + "   护盾 " + to_string(hero.body.shields),
+         18,
+         kLilac);
+    tag(actor, ActorPart::Hud);
+    text(s, {left, top + 26, width, 25}, hp(hero.body.health, hero.body.maxHealth), 19);
+    tag(actor, ActorPart::HealthText);
+    box(s,
+        {left + 6,
+         top + 49,
+         static_cast<int>((width - 12LL) * hero.body.health / hero.body.maxHealth),
+         4},
+        accent);
+    tag(actor, ActorPart::HealthBar);
+}
+
+void drawSolo(Screen& s, const Character& hero, std::size_t avatarIndex)
+{
+    Parts tag{s};
+    const auto& avatar = kHeroes[avatarIndex];
+    shadow(s, 247, 362, avatarIndex == 0 ? 145 : 200, false);
     tag(0, ActorPart::Shadow);
     sprite(s, {131, 139, 232, 232}, avatar.sprite);
     tag(0, ActorPart::Body);
@@ -473,7 +587,52 @@ void Game::drawBattle(Screen& s, bool playback) const
          21,
          kMint);
     tag(0, ActorPart::Hud);
+}
 
+void drawConfirmation(Screen& s, bool canUndo, bool waiting, bool confirmed, bool peerConfirmed)
+{
+    panel(s, {270, 444, 740, 246}, kInk, kBorder);
+    const auto title = confirmed ? "已确认，等待队友" : "结束全队回合？";
+    const auto tip =
+        peerConfirmed ? "队友已确认，双方确认后敌方行动" : "双方确认后弃置剩余手牌，敌方行动";
+    text(s, {284, 462, 712, 60}, waiting ? "正在同步" : title, 31, kGold);
+    text(s, {284, 521, 712, 42}, tip, 22, kLilac);
+    if (waiting)
+    {
+        return;
+    }
+    if (canUndo)
+    {
+        button(s, {369, 607, 246, 64}, "撤销结束", Action::Undo);
+    }
+    if (!confirmed)
+    {
+        button(s, {canUndo ? 665 : 517, 607, 246, 64}, "确认结束", Action::Confirm, kGold);
+    }
+}
+} // namespace
+
+void Game::drawBattle(Screen& s, bool playback) const
+{
+    const auto& state = *mRun.battleState();
+    const auto& hero = localHero();
+    const bool locked = online() && (mWaiting || !hero.body.health || hero.hasEnded ||
+                                     hero.hasSkipped || registered(state, hero));
+    const auto* chosen = locked ? nullptr : selected();
+    const auto* def = chosen ? &card(chosen->definition) : nullptr;
+    const bool canUse = def && def->cost <= hero.energy;
+    const auto& node = *mRun.findNode(localState().path.back());
+    text(s, {201, 13, 266, 48}, node.name + "   ·   回合 " + to_string(state.turn), 21, kPaper);
+    drawEnemies(s, state, node.kind == NodeKind::Boss, !playback && canUse && targeted(*def));
+    if (online())
+    {
+        drawPartner(s, state, 1, kHeroes[mAvatars[1]], mSeat == 1);
+        drawPartner(s, state, 0, kHeroes[mAvatars[0]], mSeat == 0);
+    }
+    else
+    {
+        drawSolo(s, hero, mHeroIndex);
+    }
     if (playback)
     {
         drawHand(s, hero.hand, true);
@@ -481,6 +640,15 @@ void Game::drawBattle(Screen& s, bool playback) const
     }
     if (state.phase == Phase::Grace)
     {
+        if (online())
+        {
+            drawConfirmation(s,
+                             hero.hasEnded && hero.body.health > 0,
+                             mWaiting,
+                             mConfirmed,
+                             mPeerConfirmed);
+            return;
+        }
         panel(s, {270, 444, 740, 246}, kInk, kBorder);
         text(s, {284, 462, 712, 60}, hero.hasEnded ? "结束本回合？" : "没有可用的手牌", 31, kGold);
         text(s, {284, 521, 712, 42}, "剩余手牌将被弃置，随后敌方行动", 22, kLilac);
@@ -492,12 +660,29 @@ void Game::drawBattle(Screen& s, bool playback) const
         return;
     }
 
+    if (locked)
+    {
+        const auto* tip =
+            mWaiting ? "正在同步" : (hero.body.health ? "等待队友行动" : "已倒下，观战中");
+        panel(s, {444, 326, 272, 45}, kInk, kBorder);
+        text(s, {450, 327, 260, 42}, tip, 21, kPaper);
+        if (!mWaiting && hero.body.health)
+        {
+            button(s,
+                   {1089, 630, 175, 59},
+                   hero.hasEnded ? "撤销结束" : "结束回合",
+                   hero.hasEnded ? Action::Undo : Action::End,
+                   kGold);
+        }
+        drawHand(s, hero.hand, true);
+        return;
+    }
     if (def)
     {
         const auto tip =
             !canUse ? "能量不足" : (targeted(*def) ? "点击金框中的敌人" : "点击右侧按钮打出");
-        panel(s, {424, 326, 292, 45}, kInk, kGold);
-        text(s, {429, 327, 282, 42}, tip, 22, kGold);
+        panel(s, {444, 326, 272, 45}, kInk, kGold);
+        text(s, {450, 327, 260, 42}, tip, 22, kGold);
         button(s, {16, 630, 85, 59}, "详情", Action::Inspect);
         button(s, {109, 630, 85, 59}, "取消", Action::Cancel);
         if (canUse && !targeted(*def))
@@ -509,8 +694,13 @@ void Game::drawBattle(Screen& s, bool playback) const
     {
         if (!mMessage.empty())
         {
-            panel(s, {393, 309, 324, 56}, kInk, kBorder);
-            text(s, {401, 311, 308, 50}, mMessage, 20, kWhite);
+            const int left = online() ? 444 : 393;
+            panel(s, {left, 309, 717 - left, 56}, kInk, kBorder);
+            text(s, {left + 8, 311, 701 - left, 50}, mMessage, 20, kWhite);
+        }
+        if (online())
+        {
+            button(s, {16, 630, 175, 59}, "跳过本轮", Action::Pass);
         }
         button(s, {1089, 630, 175, 59}, "结束回合", Action::End, kGold);
     }
@@ -519,9 +709,22 @@ void Game::drawBattle(Screen& s, bool playback) const
 
 void Game::drawReward(Screen& s) const
 {
-    const auto& rewards = mRun.state().rewards;
+    const auto& rewards = localState().rewards;
     text(s, {99, 110, 1082, 63}, "战斗胜利", 46, kGold);
-    text(s, {99, 184, 1082, 45}, "选择一张牌加入牌组，或跳过本次奖励", 23);
+    if (online() && (mWaiting || mRun.rewarded(mSeat)))
+    {
+        sprite(s, {529, 199, 222, 222}, kHeroes[mHeroIndex].sprite);
+        panel(s, {335, 458, 610, 72}, kInk, kBorder);
+        text(s,
+             {345, 459, 590, 68},
+             mWaiting ? "正在同步" : "选择完成，等待队友领取奖励",
+             26,
+             kMint);
+        return;
+    }
+    const auto hint = online() && mRun.rewarded(1 - mSeat) ? "队友已选好，请选一张牌或跳过奖励"
+                                                           : "选择一张牌加入牌组，或跳过本次奖励";
+    text(s, {99, 184, 1082, 45}, hint, 23);
     for (std::size_t i = 0; i < rewards.size(); ++i)
     {
         const int x = 640 - static_cast<int>(rewards.size()) * 139 + 37 + static_cast<int>(i) * 278;
@@ -541,15 +744,24 @@ void Game::drawOverlay(Screen& s) const
     s.buttons.clear();
     s.hand.clear();
     box(s, {0, 0, 1280, 720}, kInk, 234);
-    if (mOverlay == Action::Restart)
+    if (mOverlay == Action::Restart || mOverlay == Action::Leave)
     {
-        text(s, {100, 205, 1080, 63}, "重新开始？", 43, kGold);
-        text(s, {100, 284, 1080, 52}, "当前进度会丢失，新旅程将重新洗牌。", 24);
+        text(s, {100, 205, 1080, 63}, online() ? "离开房间？" : "重新开始？", 43, kGold);
+        text(s,
+             {100, 284, 1080, 52},
+             online() ? "离开后双方将结束联机，当前进度会丢失。"
+                      : "当前进度会丢失，新旅程将重新洗牌。",
+             24);
         button(s, {360, 406, 244, 62}, "继续游戏", Action::Close);
-        button(s, {676, 406, 244, 62}, "重新开始", Action::NewRun, kRose);
+        button(s, {676, 406, 244, 62}, online() ? "返回单机" : "重新开始", Action::NewRun, kRose);
         return;
     }
-    if (mOverlay == Action::Inspect)
+    if ((mOverlay == Action::Inspect && !selected()) ||
+        (mOverlay != Action::Deck && !mRun.battleState()))
+    {
+        text(s, {100, 300, 1080, 65}, "战场已更新，请返回查看", 28, kLilac);
+    }
+    else if (mOverlay == Action::Inspect)
     {
         const auto& def = card(selected()->definition);
         text(s,
@@ -607,13 +819,20 @@ Screen Game::screen() const
 
 Screen Game::battleFrame() const
 {
-    return mRun.state().phase == RunPhase::Battle ? buildScreen(true) : Screen{};
+    return !inLobby() && localState().phase == RunPhase::Battle ? buildScreen(true) : Screen{};
 }
 
 Screen Game::buildScreen(bool playback) const
 {
     Screen s;
-    const auto& state = mRun.state();
+    if (inLobby())
+    {
+        drawLan(s);
+        return s;
+    }
+    const auto& state = localState();
+    const auto exitAction = online() ? Action::Leave : Action::Restart;
+    const auto* exitTitle = online() ? "离开房间" : "重新开始";
     const bool fight = state.phase == RunPhase::Battle;
     box(s, {0, 0, 1280, 720}, kInk);
     sprite(s, {0, 0, 1280, 720}, fight ? "arena" : "tower");
@@ -624,17 +843,34 @@ Screen Game::buildScreen(bool playback) const
     if (fight)
     {
         panel(s, {15, 11, 456, 53}, kInk, kBorder);
-        sprite(s, {27, 16, 42, 42}, "heart");
-        text(s, {68, 12, 124, 50}, hp(state.health, state.maxHealth), 22);
-        s.items.back().actor = 0;
-        s.items.back().part = ActorPart::HealthText;
+        if (online())
+        {
+            text(s,
+                 {22, 12, 168, 50},
+                 std::string(mSeat ? "2P  " : "1P  ") + kHeroes[mHeroIndex].name + " · 我",
+                 21,
+                 kMint);
+            panel(s, {482, 11, 154, 50}, kInk, kBorder);
+            text(s,
+                 {484, 12, 150, 48},
+                 "第 " + to_string(mRun.battleState()->round) + " 轮",
+                 21,
+                 kGold);
+        }
+        else
+        {
+            sprite(s, {27, 16, 42, 42}, "heart");
+            text(s, {68, 12, 124, 50}, hp(state.health, state.maxHealth), 22);
+            s.items.back().actor = 0;
+            s.items.back().part = ActorPart::HealthText;
+        }
         box(s, {197, 22, 2, 31}, kBorder);
-        const auto& hero = mRun.battleState()->characters.front();
+        const auto& hero = localHero();
         button(s, {647, 11, 111, 50}, "抽牌 " + to_string(hero.drawPile.size()), Action::Draw);
         button(s, {767, 11, 111, 50}, "弃牌 " + to_string(hero.discard.size()), Action::Discard);
         button(s, {887, 11, 111, 50}, "消耗 " + to_string(hero.exhausted.size()), Action::Exhaust);
         button(s, {1007, 11, 119, 50}, "牌组 " + to_string(state.deck.size()), Action::Deck);
-        button(s, {1135, 11, 130, 50}, "重新开始", Action::Restart);
+        button(s, {1135, 11, 130, 50}, exitTitle, exitAction);
     }
     else
     {
@@ -644,11 +880,12 @@ Screen Game::buildScreen(bool playback) const
         text(s, {79, 10, 135, 51}, hp(state.health, state.maxHealth), 25, kWhite);
         text(s,
              {234, 10, 308, 52},
-             std::string(kHeroes[mHeroIndex].name) + "   /   星露远征",
+             std::string(kHeroes[mHeroIndex].name) +
+                 (online() ? "   /   双人远征" : "   /   星露远征"),
              22,
              kMint);
         button(s, {900, 9, 178, 52}, "牌组 " + to_string(state.deck.size()), Action::Deck);
-        button(s, {1094, 9, 160, 52}, "重新开始", Action::Restart);
+        button(s, {1094, 9, 160, 52}, exitTitle, exitAction);
     }
     switch (state.phase)
     {
@@ -666,13 +903,25 @@ Screen Game::buildScreen(bool playback) const
         {
             const bool won = state.phase == RunPhase::Victory;
             text(s, {112, 111, 1056, 86}, won ? "登顶成功" : "远征失败", 57, won ? kGold : kRose);
-            sprite(s, {524, 210, 232, 232}, won ? kHeroes[mHeroIndex].sprite : "king");
+            if (won && online())
+            {
+                sprite(s, {392, 210, 232, 232}, kHeroes[mAvatars[0]].sprite);
+                sprite(s, {656, 210, 232, 232}, kHeroes[mAvatars[1]].sprite);
+            }
+            else
+            {
+                sprite(s, {524, 210, 232, 232}, won ? kHeroes[mHeroIndex].sprite : "king");
+            }
             text(s,
                  {64, 459, 1152, 55},
                  "抵达第 " + to_string(state.path.size()) + " 层     ·     牌组 " +
                      to_string(state.deck.size()) + " 张",
                  27);
-            button(s, {481, 559, 318, 72}, "再来一局", Action::NewRun, kGold);
+            button(s,
+                   {481, 559, 318, 72},
+                   online() ? "返回单机" : "再来一局",
+                   Action::NewRun,
+                   kGold);
             break;
         }
     }
@@ -683,6 +932,11 @@ Screen Game::buildScreen(bool playback) const
     else if (mOverlay)
     {
         drawOverlay(s);
+    }
+    else if (online() && state.phase != RunPhase::Map && !mNotice.empty())
+    {
+        panel(s, {383, 72, 514, 42}, kInk, kGold);
+        text(s, {391, 74, 498, 38}, mNotice, 20, kPaper);
     }
     return s;
 }

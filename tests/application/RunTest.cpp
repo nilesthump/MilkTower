@@ -1,5 +1,6 @@
 #include "TowerFile.hpp"
 
+#include "milk/application/Room.hpp"
 #include "milk/application/Run.hpp"
 #include "milk/content/RuleCatalog.hpp"
 
@@ -10,8 +11,10 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <variant>
 #include <vector>
@@ -235,6 +238,163 @@ TEST(TowerRun, RejectsUnreachableNodesCyclesAndUnusableEncountersBeforePlay)
     setup = tower();
     setup.deck.push_back(DefinitionId{111});
     EXPECT_FALSE(std::holds_alternative<Tower>(Tower::create(setup)));
+}
+
+TEST(TowerRun, SeatBoundsAndEnemyScalingAreCheckedBeforeTheFirstNode)
+{
+    auto setup = tower();
+    Tower solo = std::get<Tower>(Tower::create(setup));
+    EXPECT_EQ(solo.seats(), 1U);
+    EXPECT_EQ(&solo.state(0), &solo.state());
+    EXPECT_THROW((void)solo.state(1), std::out_of_range);
+    EXPECT_FALSE(solo.reward(1, std::nullopt));
+    ASSERT_TRUE(solo.enter(kGate));
+    EXPECT_EQ(solo.battleState()->enemies.front().body.health, 5);
+    EXPECT_EQ(solo.state().deck.back().id, CardId{2});
+
+    setup.seats = 0;
+    EXPECT_FALSE(std::holds_alternative<Tower>(Tower::create(setup)));
+    setup.seats = 3;
+    EXPECT_FALSE(std::holds_alternative<Tower>(Tower::create(setup)));
+    setup.seats = 2;
+    auto& boss = setup.nodes.back().enemies.front().body;
+    boss.maxHealth = std::numeric_limits<int>::max() / 2 + 1;
+    EXPECT_FALSE(std::holds_alternative<Tower>(Tower::create(setup)));
+    boss.maxHealth = std::numeric_limits<int>::max() / 2;
+    Tower pair = std::get<Tower>(Tower::create(setup));
+    EXPECT_EQ(pair.seats(), 2U);
+    EXPECT_EQ(pair.findNode(kBoss)->enemies.front().body.health, 24);
+    EXPECT_EQ(pair.findNode(kBoss)->enemies.front().body.maxHealth, boss.maxHealth * 2);
+}
+
+TEST(TowerRun, RuleChecksumIncludesCardStepsDeckAndMapButIgnoresSessionSettings)
+{
+    auto setup = tower();
+    setup.cards.push_back(
+        {DefinitionId{45},
+         1,
+         {Shield{1}, Draw{1}, GainEnergy{2, true}, Heal{3}, Attack{2}, Drain{4}, KillReward{4, 1}},
+         -1,
+         true});
+    const auto original = rulesChecksum(setup);
+    setup.seed += 1;
+    setup.seats = 2;
+    EXPECT_EQ(rulesChecksum(setup), original);
+    auto changed = setup;
+    std::get<GainEnergy>(changed.cards.back().steps[2]).isTeam = false;
+    EXPECT_NE(rulesChecksum(changed), original);
+    changed = setup;
+    changed.cards.back().priority = 0;
+    EXPECT_NE(rulesChecksum(changed), original);
+    changed = setup;
+    changed.deck.back() = kGuard;
+    EXPECT_NE(rulesChecksum(changed), original);
+    changed = setup;
+    changed.nodes.front().enemies.front().body.reviveHealth = 1;
+    EXPECT_NE(rulesChecksum(changed), original);
+    changed = setup;
+    changed.nodes.front().name = "哨所";
+    EXPECT_NE(rulesChecksum(changed), original);
+}
+
+TEST(TowerRun, TwoSeatsShareOneBattleAndCommitRewardsOnlyAfterBothChoices)
+{
+    auto setup = tower();
+    setup.seats = 2;
+    Tower run = std::get<Tower>(Tower::create(setup));
+    ASSERT_TRUE(run.enter(kGate));
+    const auto opening = *run.battleState();
+    ASSERT_EQ(opening.characters.size(), 2U);
+    const auto& first = opening.characters[0];
+    const auto& second = opening.characters[1];
+    EXPECT_EQ(first.id, CharacterId{1});
+    EXPECT_EQ(second.id, CharacterId{2});
+    EXPECT_NE(first.shuffleState, second.shuffleState);
+    EXPECT_EQ(first.energy, setup.energy);
+    EXPECT_EQ(second.body.maxHealth, setup.maxHealth);
+    const CardId card = second.hand.front().id;
+    const auto initial = runChecksum(run);
+    EXPECT_EQ(run.submit(Play{first.id, card, kTarget}).error, Error::CardNotInHand);
+    EXPECT_EQ(*run.battleState(), opening);
+    EXPECT_EQ(runChecksum(run), initial);
+    ASSERT_TRUE(run.submit(Play{second.id, card, kTarget}).accepted);
+    EXPECT_EQ(run.battleState()->pending.size(), 1U);
+    EXPECT_NE(runChecksum(run), initial);
+    EXPECT_EQ(run.battleState()->enemies.front().body.health, 10);
+    ASSERT_TRUE(strike(run).accepted);
+    ASSERT_EQ(run.state(1).phase, RunPhase::Reward);
+
+    Tower replay = run;
+    Tower skipped = run;
+    ASSERT_TRUE(skipped.reward(1, std::nullopt));
+    EXPECT_NE(runChecksum(skipped), runChecksum(run));
+    EXPECT_FALSE(run.reward(2, kFinisher));
+    EXPECT_FALSE(run.reward(1, DefinitionId{99}));
+    EXPECT_FALSE(run.rewarded(1));
+    ASSERT_TRUE(run.reward(1, kFinisher));
+    EXPECT_NE(runChecksum(skipped), runChecksum(run));
+    EXPECT_TRUE(run.rewarded(1));
+    EXPECT_FALSE(run.rewarded(0));
+    EXPECT_FALSE(run.reward(1, std::nullopt));
+    EXPECT_FALSE(run.enter(kSpring));
+    EXPECT_EQ(run.state(1).deck.size(), setup.deck.size());
+    EXPECT_EQ(run.state(1).rewardChoice, kFinisher);
+    ASSERT_TRUE(run.reward(0, kFinisher));
+    ASSERT_TRUE(replay.reward(0, kFinisher));
+    ASSERT_TRUE(replay.reward(1, kFinisher));
+    EXPECT_EQ(runChecksum(replay), runChecksum(run));
+    std::set<CardId> ids;
+    for (std::size_t seat = 0; seat < 2; ++seat)
+    {
+        const auto& state = run.state(seat);
+        EXPECT_EQ(state.phase, RunPhase::Map);
+        EXPECT_FALSE(run.rewarded(seat));
+        EXPECT_EQ(state.deck.size(), setup.deck.size() + 1);
+        EXPECT_EQ(state.deck, replay.state(seat).deck);
+        EXPECT_EQ(state.choices, (std::vector<NodeId>{kSpring, kDetour}));
+        for (const auto& item : state.deck)
+        {
+            EXPECT_TRUE(ids.insert(item.id).second);
+        }
+    }
+    ASSERT_TRUE(run.enter(kSpring));
+    ASSERT_TRUE(run.enter(kBoss));
+    for (std::size_t seat = 0; seat < 2; ++seat)
+    {
+        const auto& hero = run.battleState()->characters[seat];
+        ASSERT_TRUE(run.submit(Play{hero.id, run.state(seat).deck.back().id, kTarget}).accepted);
+    }
+    EXPECT_EQ(run.state(0).phase, RunPhase::Victory);
+    EXPECT_EQ(run.state(1).phase, RunPhase::Victory);
+    EXPECT_EQ(run.state(0).path, run.state(1).path);
+}
+
+TEST(TowerRun, FallenSeatRecoversForSharedRestAndKeepsItsOwnDeck)
+{
+    auto setup = tower();
+    setup.seats = 2;
+    setup.nodes.front().enemies.front().attack = 10;
+    setup.deck = {kFinisher};
+    Tower run = std::get<Tower>(Tower::create(setup));
+    ASSERT_TRUE(run.enter(kGate));
+    ASSERT_TRUE(run.submit(EndTurn{CharacterId{2}}).accepted);
+    ASSERT_NO_FATAL_FAILURE(passTurn(run));
+    EXPECT_EQ(run.state(0).health, 0);
+    EXPECT_EQ(run.state(1).health, 10);
+    const auto& ally = run.battleState()->characters[1];
+    ASSERT_TRUE(run.submit(Play{ally.id, ally.hand.front().id, kTarget}).accepted);
+    ASSERT_TRUE(run.reward(0, std::nullopt));
+    EXPECT_EQ(run.state(0).health, 0);
+    ASSERT_TRUE(run.reward(1, kGuard));
+    EXPECT_EQ(run.state(0).health, 1);
+    ASSERT_TRUE(run.enter(kSpring));
+    ASSERT_TRUE(run.enter(kBoss));
+    const auto& team = run.battleState()->characters;
+    EXPECT_EQ(team[0].body.health, 4);
+    EXPECT_EQ(team[1].body.health, 10);
+    EXPECT_EQ(team[0].hand.size(), 1U);
+    EXPECT_EQ(team[1].hand.size(), 2U);
+    EXPECT_EQ(run.state(1).deck.back().definition, kGuard);
 }
 
 // 只读取可见状态。出第一张能支付的牌，单体选择最靠前的存活敌人。

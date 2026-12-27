@@ -23,11 +23,22 @@ constexpr std::size_t kRewardCount = 3;
 constexpr std::uint64_t kDeckStream = 0;
 constexpr std::uint64_t kRewardStream = 1;
 
-std::uint64_t nodeSeed(std::uint64_t seed, NodeId id, std::uint64_t stream)
+std::uint64_t nodeSeed(std::uint64_t seed, NodeId id, std::uint64_t stream, std::size_t seat)
 {
-    // 每个节点分配独立的洗牌和奖励子流。来回查看同一个选择界面不会重新采样。
-    seed ^= (static_cast<std::uint64_t>(id) << 1) | stream;
+    // 位 0 区分用途，位 1 到 32 为节点，高位为战位。保留单人原有随机序列。
+    seed ^=
+        (static_cast<std::uint64_t>(seat) << 33) | (static_cast<std::uint64_t>(id) << 1) | stream;
     return random::next(seed);
+}
+
+void addCard(std::vector<battle::BattleCard>& deck,
+             std::size_t seat,
+             std::size_t seats,
+             battle::DefinitionId definition)
+{
+    // 双人按奇偶分配实例编号，独立选择的到达次序不影响发牌。
+    const auto id = static_cast<std::uint32_t>(deck.size() * seats + seat + 1);
+    deck.push_back({battle::CardId{id}, definition});
 }
 
 bool validNode(const Node& node)
@@ -103,27 +114,47 @@ bool validMap(const RunSetup& setup)
 } // namespace
 
 Run::Run(RunSetup setup)
-    : mSetup(std::move(setup))
+    : mSetup(std::move(setup)),
+      mStates(mSetup.seats)
 {
-    mState.maxHealth = mSetup.maxHealth;
-    mState.health = mSetup.maxHealth;
-    mState.choices = mSetup.entries;
-    std::uint32_t nextId = 1;
-    for (const auto definition : mSetup.deck)
+    for (std::size_t seat = 0; seat < mSetup.seats; ++seat)
     {
-        mState.deck.push_back({battle::CardId{nextId++}, definition});
+        auto& player = mStates[seat];
+        player.maxHealth = mSetup.maxHealth;
+        player.health = mSetup.maxHealth;
+        player.choices = mSetup.entries;
+        for (const auto definition : mSetup.deck)
+        {
+            addCard(player.deck, seat, mSetup.seats, definition);
+        }
     }
 }
 
 std::variant<Run, battle::Error> Run::create(RunSetup setup)
 {
-    // 即使每个节点都选一张奖励，新牌实例也不能越过标识符上限。
+    // 即使每位玩家每个节点都选一张奖励，新牌实例也不能越过标识符上限。
     constexpr std::size_t kMaxCards = std::numeric_limits<std::uint32_t>::max();
     if (setup.maxHealth <= 0 || setup.energy <= 0 || setup.handSize <= 0 || setup.deck.empty() ||
-        setup.deck.size() > kMaxCards || setup.nodes.size() > kMaxCards - setup.deck.size() ||
-        !validMap(setup))
+        setup.seats == 0 || setup.seats > 2 || setup.deck.size() > kMaxCards / setup.seats ||
+        setup.nodes.size() > kMaxCards / setup.seats - setup.deck.size() || !validMap(setup))
     {
         return battle::Error::InvalidSetup;
+    }
+    const auto factor = static_cast<int>(setup.seats);
+    for (auto& node : setup.nodes)
+    {
+        for (auto& enemy : node.enemies)
+        {
+            auto& body = enemy.body;
+            if (body.health <= 0 || body.health > body.maxHealth ||
+                body.reviveHealth > body.maxHealth ||
+                body.maxHealth > std::numeric_limits<int>::max() / factor)
+            {
+                return battle::Error::InvalidSetup;
+            }
+            body.health *= factor;
+            body.maxHealth *= factor;
+        }
     }
     Run run(std::move(setup));
     for (const auto& node : run.nodes())
@@ -142,28 +173,37 @@ std::variant<Run, battle::Error> Run::create(RunSetup setup)
 
 std::variant<battle::Battle, battle::Error> Run::makeBattle(const Node& node) const
 {
-    battle::Character hero{battle::CharacterId{1}};
-    hero.body.health = mState.health;
-    hero.body.maxHealth = mState.maxHealth;
-    hero.energy = mSetup.energy;
-    hero.energyPerTurn = mSetup.energy;
-    hero.drawPile = mState.deck;
-    hero.handSize = mSetup.handSize;
-    hero.shuffleState = nodeSeed(mSetup.seed, node.id, kDeckStream);
-    return battle::Battle::create({mSetup.cards, {hero}, node.enemies});
+    std::vector<battle::Character> heroes;
+    for (std::size_t seat = 0; seat < mSetup.seats; ++seat)
+    {
+        const auto& player = mStates[seat];
+        battle::Character hero{battle::CharacterId{static_cast<std::uint32_t>(seat + 1)}};
+        hero.body.health = player.health;
+        hero.body.maxHealth = player.maxHealth;
+        hero.energy = mSetup.energy;
+        hero.energyPerTurn = mSetup.energy;
+        hero.drawPile = player.deck;
+        hero.handSize = mSetup.handSize;
+        hero.shuffleState = nodeSeed(mSetup.seed, node.id, kDeckStream, seat);
+        heroes.push_back(std::move(hero));
+    }
+    return battle::Battle::create({mSetup.cards, std::move(heroes), node.enemies});
 }
 
 bool Run::enter(NodeId id)
 {
-    if (mState.phase != RunPhase::Map ||
-        std::ranges::find(mState.choices, id) == mState.choices.end())
+    const auto& team = state();
+    if (team.phase != RunPhase::Map || std::ranges::find(team.choices, id) == team.choices.end())
     {
         return false;
     }
     const Node& node = *findNode(id);
     if (node.kind == NodeKind::Rest)
     {
-        mState.health += std::min(node.heal, mState.maxHealth - mState.health);
+        for (auto& player : mStates)
+        {
+            player.health += std::min(node.heal, player.maxHealth - player.health);
+        }
         returnToMap(node);
     }
     else
@@ -175,36 +215,46 @@ bool Run::enter(NodeId id)
             return false;
         }
         mBattle = std::move(*battle);
-        mState.phase = RunPhase::Battle;
-        mState.choices.clear();
+        for (auto& player : mStates)
+        {
+            player.phase = RunPhase::Battle;
+            player.choices.clear();
+        }
     }
-    mState.path.push_back(id);
+    for (auto& player : mStates)
+    {
+        player.path.push_back(id);
+    }
     return true;
 }
 
 battle::Update Run::submit(const battle::Command& command)
 {
-    if (mState.phase != RunPhase::Battle)
+    if (state().phase != RunPhase::Battle)
     {
         return {battle::Error::WrongPhase};
     }
     auto update = mBattle->submit(command);
-    const auto& state = mBattle->state();
-    mState.health = state.characters.front().body.health;
-    if (state.outcome == battle::Outcome::Defeat)
+    const auto& battleState = mBattle->state();
+    for (std::size_t seat = 0; seat < mSetup.seats; ++seat)
     {
-        mState.phase = RunPhase::Defeat;
+        mStates[seat].health = battleState.characters[seat].body.health;
     }
-    else if (state.outcome == battle::Outcome::Victory)
+    if (battleState.outcome == battle::Outcome::Ongoing)
     {
-        const Node& node = *findNode(mState.path.back());
-        if (node.kind == NodeKind::Boss)
+        return update;
+    }
+    const auto id = state().path.back();
+    const bool won = battleState.outcome == battle::Outcome::Victory;
+    if (won && findNode(id)->kind != NodeKind::Boss)
+    {
+        offerRewards(id);
+    }
+    else
+    {
+        for (auto& player : mStates)
         {
-            mState.phase = RunPhase::Victory;
-        }
-        else
-        {
-            offerRewards(node.id);
+            player.phase = won ? RunPhase::Victory : RunPhase::Defeat;
         }
     }
     return update;
@@ -212,49 +262,88 @@ battle::Update Run::submit(const battle::Command& command)
 
 void Run::offerRewards(NodeId id)
 {
-    for (const auto& card : mSetup.cards)
+    for (std::size_t seat = 0; seat < mSetup.seats; ++seat)
     {
-        mState.rewards.push_back(card.id);
+        auto& player = mStates[seat];
+        for (const auto& card : mSetup.cards)
+        {
+            player.rewards.push_back(card.id);
+        }
+        std::ranges::sort(player.rewards);
+        auto seed = nodeSeed(mSetup.seed, id, kRewardStream, seat);
+        random::shuffle(player.rewards, seed);
+        player.rewards.resize(std::min(kRewardCount, player.rewards.size()));
+        player.phase = RunPhase::Reward;
     }
-    std::ranges::sort(mState.rewards);
-    auto seed = nodeSeed(mSetup.seed, id, kRewardStream);
-    random::shuffle(mState.rewards, seed);
-    mState.rewards.resize(std::min(kRewardCount, mState.rewards.size()));
-    mState.phase = RunPhase::Reward;
 }
 
 bool Run::reward(std::optional<battle::DefinitionId> choice)
 {
-    if (mState.phase != RunPhase::Reward)
+    return reward(0, choice);
+}
+
+bool Run::rewarded(std::size_t seat) const
+{
+    return seat < mSetup.seats && mStates[seat].rewardConfirmed;
+}
+
+bool Run::reward(std::size_t seat, std::optional<battle::DefinitionId> choice)
+{
+    if (seat >= mSetup.seats || state().phase != RunPhase::Reward || rewarded(seat))
     {
         return false;
     }
-    if (choice)
+    const auto& candidates = mStates[seat].rewards;
+    if (choice && std::ranges::find(candidates, *choice) == candidates.end())
     {
-        if (std::ranges::find(mState.rewards, *choice) == mState.rewards.end())
-        {
-            return false;
-        }
-        const auto nextId = static_cast<std::uint32_t>(mState.deck.size() + 1);
-        mState.deck.push_back({battle::CardId{nextId}, *choice});
+        return false;
     }
-    // 若敌人先全灭，随后亡语击倒英雄，按死亡队列获胜的英雄保留一点生命继续。
-    mState.health = std::max(1, mState.health);
-    returnToMap(*findNode(mState.path.back()));
+    mStates[seat].rewardConfirmed = true;
+    mStates[seat].rewardChoice = choice;
+    if (!std::ranges::all_of(mStates, &RunState::rewardConfirmed))
+    {
+        return true;
+    }
+    for (std::size_t index = 0; index < mSetup.seats; ++index)
+    {
+        auto& player = mStates[index];
+        if (const auto& card = player.rewardChoice)
+        {
+            addCard(player.deck, index, mSetup.seats, *card);
+        }
+        // 全队胜利后，倒下的角色以一点生命进入后续节点。
+        player.health = std::max(1, player.health);
+    }
+    returnToMap(*findNode(state().path.back()));
     return true;
 }
 
 void Run::returnToMap(const Node& node)
 {
-    mState.choices = node.next;
-    mState.phase = RunPhase::Map;
-    mState.rewards.clear();
+    for (auto& player : mStates)
+    {
+        player.choices = node.next;
+        player.phase = RunPhase::Map;
+        player.rewards.clear();
+        player.rewardConfirmed = false;
+        player.rewardChoice.reset();
+    }
     mBattle.reset();
+}
+
+std::size_t Run::seats() const
+{
+    return mStates.size();
 }
 
 const RunState& Run::state() const
 {
-    return mState;
+    return mStates.front();
+}
+
+const RunState& Run::state(std::size_t seat) const
+{
+    return mStates.at(seat);
 }
 
 const std::vector<Node>& Run::nodes() const

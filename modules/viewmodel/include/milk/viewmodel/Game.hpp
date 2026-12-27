@@ -1,5 +1,6 @@
 #pragma once
 
+#include "milk/application/Room.hpp"
 #include "milk/application/Run.hpp"
 #include "milk/core/BattleTypes.hpp"
 
@@ -88,6 +89,18 @@ struct Beat
 
 enum class Action
 {
+    Lan,
+    Leave,
+    Pass,
+    Host,
+    Search,
+    Join,
+    Ready,
+    Begin,
+    Keypad,
+    Erase,
+    RoomBack,
+    Connect,
     ChooseHero,
     Route,
     Select,
@@ -142,7 +155,10 @@ struct Screen
 class Game
 {
 public:
-    Game(application::RunSetup setup, Names names);
+    Game(application::RunSetup setup, Names names, ports::Channel channel = {});
+    // 每帧轮询，播放或拖动期间只推进网络收发，延后交付下一条提交。
+    bool tick(bool canDeliver, Screen& before);
+    [[nodiscard]] const application::Room& room() const;
     [[nodiscard]] Screen screen() const;
     /// 提交前获取无交互的战场快照。离开战斗后返回空画面。
     [[nodiscard]] Screen battleFrame() const;
@@ -156,7 +172,16 @@ public:
 private:
     static constexpr std::size_t kVisibleCards = 5;
     void handle(Button button);
-    void submit(const battle::Command& command);
+    bool submit(const battle::Command& command, std::size_t seat = 0);
+    bool apply(std::size_t seat, ports::Intent action);
+    bool online() const;
+    bool inLobby() const;
+    const application::RunState& localState() const;
+    const battle::Character& localHero() const;
+    void drawLan(Screen& s) const;
+    void lobbyButton(Button button);
+    void syncRoom();
+    void resetSolo();
     void play(std::optional<battle::EnemyId> target);
     const battle::CardDefinition& card(battle::DefinitionId id) const;
     const battle::BattleCard* selected() const;
@@ -172,6 +197,15 @@ private:
     application::RunSetup mSetup;
     Names mNames;
     application::Run mRun;
+    application::Room mRoom;
+    std::size_t mSeat = 0;
+    std::array<std::size_t, 2> mAvatars{};
+    bool mWaiting = false;
+    bool mConfirmed = false;
+    bool mPeerConfirmed = false;
+    std::string mNotice;
+    std::string mAddress;
+    std::string mLobbyError;
     std::size_t mHeroIndex = 0;
     std::optional<battle::CardId> mSelected;
     std::optional<Action> mOverlay;

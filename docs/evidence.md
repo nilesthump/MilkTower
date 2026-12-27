@@ -1,5 +1,7 @@
 # 最新验证摘要
 
+**双人联机**　Linux Debug 86/86 和独立公共头通过。[双客户端测试](../tests/lan/CoopTest.cpp)走实际 TCP 回环和界面命中，使用短战斗参数验证四层登顶、双方同时提交、撤销、协议拒绝。两份 Axmol 客户端在同一台 Linux 虚拟显示器上完成自动发现、准备、回潮与重击、确认及敌方行动。未以此替代 Android 与 Windows 实机互联。
+
 **战斗动画**　Linux Debug、Release 及 AddressSanitizer 与 UndefinedBehaviorSanitizer 各 72/72 通过，公开头单独编译通过，内存检查关闭泄漏检测。[新增用例](../tests/viewmodel/GameTest.cpp)覆盖战位、播放快照、多段与同批命中、护盾、死亡、复活、敌方行动和功能牌。Linux 虚拟显示器上运行 Axmol Release 客户端，奶蛙先承受蘑菇和蝙蝠攻击，再用连刺、星陨、重击进入奖励页。另一次连续两回合分别点跳过和按 Esc，生命值依次为 40、33、26，未重复扣血。
 
 **战场纵深与手牌转盘**　Linux 本地 Debug 和 Release 各 67/67 通过，公开头单独编译通过。[转盘测试](../tests/viewmodel/GameTest.cpp)覆盖旋转边界、重叠命中、六张同名牌的实例选择、弹窗与回合切换。Axmol Release 客户端在 Linux 虚拟显示器上进入[露台战斗](screenshots/Battle.png)。鼠标左右拖动能往返，方向键和滚轮各将第 3 张转到第 4 张再转回。打开牌组时输入不会转动下方手牌。

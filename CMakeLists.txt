@@ -98,11 +98,36 @@ if(BUILD_TESTING)
     set_tests_properties(MilkHeadless.Smoke MilkHeadless.JsonOnly PROPERTIES TIMEOUT 30)
 endif()
 
-add_library(MilkApplication STATIC modules/application/src/Run.cpp)
-target_link_libraries(MilkApplication PUBLIC MilkCore)
+add_library(MilkPorts INTERFACE)
+target_compile_features(MilkPorts INTERFACE cxx_std_20)
+target_sources(MilkPorts INTERFACE
+    FILE_SET HEADERS BASE_DIRS modules/ports/include
+    FILES modules/ports/include/milk/ports/Link.hpp modules/ports/include/milk/ports/Channel.hpp
+)
+set_target_properties(MilkPorts PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON)
+
+add_library(MilkProtocol STATIC modules/protocol/src/Frame.cpp)
+target_compile_features(MilkProtocol PUBLIC cxx_std_20)
+target_sources(MilkProtocol PUBLIC
+    FILE_SET HEADERS BASE_DIRS modules/protocol/include FILES modules/protocol/include/milk/protocol/Frame.hpp
+)
+set_target_properties(MilkProtocol PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON)
+milk_enable_warnings(MilkProtocol)
+add_subdirectory(modules/network)
+target_sources(MilkNetwork PRIVATE modules/network/src/Channel.cpp
+    PUBLIC FILE_SET HEADERS BASE_DIRS modules/network/include FILES modules/network/include/milk/network/Channel.hpp
+)
+target_link_libraries(MilkNetwork PRIVATE MilkProtocol)
+
+add_library(MilkApplication STATIC
+    modules/application/src/Run.cpp
+    modules/application/src/Room.cpp
+    modules/application/src/Checksum.cpp
+)
+target_link_libraries(MilkApplication PUBLIC MilkCore MilkPorts)
 target_sources(MilkApplication PUBLIC
     FILE_SET HEADERS BASE_DIRS modules/application/include
-    FILES modules/application/include/milk/application/Run.hpp
+    FILES modules/application/include/milk/application/Run.hpp modules/application/include/milk/application/Room.hpp
 )
 set_target_properties(MilkApplication PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON)
 milk_enable_warnings(MilkApplication)
@@ -120,7 +145,7 @@ if(BUILD_TESTING)
     gtest_discover_tests(MilkApplicationTests PROPERTIES TIMEOUT 15)
 endif()
 
-add_library(MilkViewModel STATIC modules/viewmodel/src/Game.cpp modules/viewmodel/src/Screen.cpp)
+add_library(MilkViewModel STATIC modules/viewmodel/src/Game.cpp modules/viewmodel/src/Screen.cpp modules/viewmodel/src/Lobby.cpp)
 target_link_libraries(MilkViewModel PUBLIC MilkApplication)
 target_sources(MilkViewModel PUBLIC
     FILE_SET HEADERS BASE_DIRS modules/viewmodel/include
@@ -135,4 +160,12 @@ if(BUILD_TESTING)
     target_compile_definitions(MilkViewModelTests PRIVATE MILK_CONTENT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/content")
     milk_enable_warnings(MilkViewModelTests)
     gtest_discover_tests(MilkViewModelTests PROPERTIES TIMEOUT 15)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(MilkCoopTests tests/lan/CoopTest.cpp)
+    target_link_libraries(MilkCoopTests PRIVATE MilkViewModel MilkTowerSetup MilkNetwork GTest::gtest_main)
+    target_compile_definitions(MilkCoopTests PRIVATE MILK_CONTENT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/content")
+    milk_enable_warnings(MilkCoopTests)
+    gtest_discover_tests(MilkCoopTests PROPERTIES TIMEOUT 20 RUN_SERIAL TRUE)
 endif()
