@@ -1,0 +1,19 @@
+stateDiagram-v2
+    state "正常进行" as Running
+    state "暂停并等待重连" as Waiting
+    state "房主选择" as Decide
+    state "同步并核对控制权" as Sync
+    state "其余玩家接管" as Delegated
+    state "会话关闭" as Closed
+    [*] --> Running
+    Running --> Waiting : 普通玩家确认断线
+    Waiting --> Decide : 超时
+    Decide --> Waiting : 继续等待
+    Decide --> Delegated : 分配角色
+    Decide --> Closed : 保存退出
+    Waiting --> Sync : 原玩家返回
+    Delegated --> Running : 更新控制权代次
+    Sync --> Running : 状态与控制表一致
+    Sync --> Waiting : 恢复未完成
+    Running --> Closed : 房主退出或丢失
+    Closed --> [*]

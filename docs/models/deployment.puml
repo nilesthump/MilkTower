@@ -1,0 +1,33 @@
+@startuml
+skinparam defaultFontName Noto Sans CJK SC
+skinparam shadowing false
+skinparam ArrowColor #395D78
+skinparam nodeBorderColor #527598
+skinparam databaseBorderColor #638874
+skinparam databaseBackgroundColor #E5F5EB
+skinparam componentStyle rectangle
+skinparam componentBackgroundColor #FFFFFF
+skinparam componentBorderColor #537999
+node "设备 A · Windows 或 Android" #EAF2FF {
+  [本机操作] as local
+  [权威会话与规则内核] as host
+  [房主网络服务] as server
+  database "本机存档" as disk
+  local --> host
+  host --> disk : 保存
+  server -up-> host : 指令
+  host --> server : 增量与快照
+}
+node "设备 B · Android 或 Windows" #FDF3E5 {
+  [加入端会话] as client
+  database "本机独立副本" as replica
+  [本机画面与输入] as view
+  client --> replica : 检查点
+  view <--> client
+}
+server <--> client : 局域网 TCP
+note left of server
+单机时不启动此服务
+发现房间可用 UDP 或手动地址
+end note
+@enduml

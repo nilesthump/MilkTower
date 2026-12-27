@@ -1,0 +1,39 @@
+{
+  "theme": "base",
+  "themeVariables": {
+    "fontFamily": "Noto Sans CJK SC, Microsoft YaHei, sans-serif",
+    "fontSize": "16px",
+    "primaryColor": "#EFF6FF",
+    "primaryTextColor": "#142F4B",
+    "primaryBorderColor": "#5175A4",
+    "lineColor": "#486781",
+    "secondaryColor": "#E6F7F3",
+    "tertiaryColor": "#FFFAEB",
+    "edgeLabelBackground": "#FFFFFF",
+    "clusterBkg": "#F6F9FC",
+    "clusterBorder": "#B4CBDF",
+    "actorBkg": "#EFF6FF",
+    "actorBorder": "#5175A4",
+    "actorTextColor": "#142F4B",
+    "noteBkgColor": "#E6F7F3",
+    "noteBorderColor": "#51998C",
+    "noteTextColor": "#153D3A"
+  },
+  "flowchart": {
+    "htmlLabels": false,
+    "curve": "basis",
+    "nodeSpacing": 24,
+    "rankSpacing": 40,
+    "padding": 11
+  },
+  "sequence": {
+    "useMaxWidth": false,
+    "actorMargin": 42,
+    "mirrorActors": false,
+    "messageMargin": 30
+  },
+  "htmlLabels": false,
+  "deterministicIds": true,
+  "deterministicIDSeed": "MilkTower",
+  "themeCSS": ".actor-line {stroke-dasharray:4 4; stroke-width:1px; stroke:#698198;} .messageText, .loopText {paint-order:stroke; stroke:white; stroke-width:5px; stroke-linejoin:round;} .edgeLabel text, .edgeLabel tspan {paint-order:stroke; stroke:#fff !important;stroke-width:5px !important;stroke-linejoin:round;}"
+}

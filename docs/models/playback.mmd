@@ -1,0 +1,24 @@
+sequenceDiagram
+    participant S as 会话
+    participant V as 视图模型
+    participant D as 动画调度器
+    participant U as 画面
+    S->>V: 同步批次，含五段命中结果
+    V->>V: 校验版本，最新生命值为 12
+    V->>D: 按顺序播放五段命中
+    D->>U: 第一段抵挡，仍为 20
+    D->>U: 第二段命中，显示 18
+    alt 正常播放
+        D->>U: 依次显示 16、14、12
+        D-->>V: 已播放至该批次末尾
+    else 玩家跳过
+        U->>V: 请求跳过
+        V->>D: 取消余下节点及旧回调
+        V->>U: 对齐最新值 12
+    end
+    V->>V: 按最新操作窗口更新可选动作
+    opt 玩家继续出牌
+        U->>V: 卡牌和目标标识
+        V->>S: 本地检查后提交命令
+        S->>S: 按当前领域状态复核
+    end

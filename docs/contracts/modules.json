@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "kind": "target-design",
+  "public": "include/milk/{module}/",
+  "private": "src/",
+  "targets": {
+    "MilkCore": {
+      "layer": "domain",
+      "module": "core",
+      "allow": [],
+      "libraries": [],
+      "internal": {
+        "Run": ["Adventure", "Battle", "DomainModel"],
+        "Adventure": ["Map", "Story", "Reward", "DomainModel"],
+        "Map": ["Random", "DomainModel"],
+        "Reward": ["Effect", "DomainModel"],
+        "Story": ["Effect", "DomainModel"],
+        "Battle": ["Effect", "EnemyAI", "Rules", "DomainModel"],
+        "EnemyAI": ["Rules", "DomainModel"],
+        "Effect": ["Rules", "DomainModel"],
+        "Rules": ["DomainModel", "Random"],
+        "DomainModel": [],
+        "Random": []
+      }
+    },
+    "MilkPorts": {
+      "layer": "application",
+      "module": "ports",
+      "kind": "INTERFACE",
+      "allow": ["MilkCore"],
+      "libraries": []
+    },
+    "MilkApplication": {
+      "layer": "application",
+      "module": "application",
+      "allow": ["MilkCore", "MilkPorts"],
+      "libraries": []
+    },
+    "MilkViewModel": {
+      "layer": "presentation",
+      "module": "viewmodel",
+      "allow": ["MilkApplication", "MilkPorts", "MilkCore"],
+      "publicValuesOnly": ["MilkPorts", "MilkCore"],
+      "libraries": []
+    },
+    "MilkPresentation": {
+      "layer": "presentation",
+      "module": "presentation",
+      "allow": ["MilkViewModel"],
+      "libraries": ["Axmol"]
+    },
+    "MilkNetwork": {
+      "layer": "infrastructure",
+      "module": "network",
+      "allow": ["MilkPorts", "MilkCore", "MilkProtocol"],
+      "publicValuesOnly": ["MilkCore"],
+      "libraries": ["Asio", "Protobuf"]
+    },
+    "MilkPersistence": {
+      "layer": "infrastructure",
+      "module": "persistence",
+      "allow": ["MilkPorts", "MilkCore", "MilkSaveSchema"],
+      "publicValuesOnly": ["MilkCore"],
+      "libraries": ["SQLite", "Protobuf"]
+    },
+    "MilkContent": {
+      "layer": "infrastructure",
+      "module": "content",
+      "allow": ["MilkPorts", "MilkCore"],
+      "libraries": ["nlohmann/json"]
+    },
+    "MilkProtocol": {
+      "layer": "schema",
+      "module": "protocol",
+      "allow": [],
+      "libraries": ["Protobuf"]
+    },
+    "MilkSaveSchema": {
+      "layer": "schema",
+      "module": "saveschema",
+      "allow": [],
+      "libraries": ["Protobuf"]
+    },
+    "MilkTower": {
+      "layer": "bootstrap",
+      "module": "game",
+      "allow": ["MilkCore", "MilkPorts", "MilkApplication", "MilkViewModel", "MilkPresentation", "MilkNetwork", "MilkPersistence", "MilkContent"],
+      "libraries": ["Axmol"]
+    },
+    "MilkHeadless": {
+      "layer": "bootstrap",
+      "module": "headless",
+      "allow": ["MilkCore", "MilkPorts", "MilkApplication", "MilkContent", "MilkNetwork", "MilkPersistence"],
+      "libraries": []
+    }
+  }
+}

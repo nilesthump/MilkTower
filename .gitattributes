@@ -1,0 +1,12 @@
+* text=auto eol=lf
+*.svg text eol=lf
+docs/models/rendered/*.svg linguist-generated=true
+*.png binary
+*.webp binary
+*.jpg binary
+*.wav binary
+*.ogg binary
+*.ttf binary
+*.otf binary
+*.zip binary
+*.apk binary

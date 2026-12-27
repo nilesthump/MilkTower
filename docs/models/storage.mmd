@@ -1,0 +1,41 @@
+erDiagram
+    PLAYERS ||--o{ RUN_PARTICIPANTS : "曾参与"
+    RUNS ||--o{ RUN_PARTICIPANTS : "记录"
+    RUNS ||--o{ CHECKPOINTS : "持有"
+    RUNS ||--o{ RUN_DEPENDENCIES : "指定版本"
+    CONTENT_PACKAGES ||--o{ RUN_DEPENDENCIES : "提供内容"
+    RUNS o|..o{ RUNS : "分叉来源"
+    PLAYERS {
+        string player_id PK
+        string display_name
+    }
+    RUN_PARTICIPANTS {
+        string run_id PK, FK
+        string player_id PK, FK
+    }
+    RUNS {
+        string run_id PK
+        string parent_run_id
+        int parent_revision
+        string game_mode
+        string core_rules_version
+    }
+    CHECKPOINTS {
+        string checkpoint_id PK
+        string run_id FK
+        int revision
+        int checkpoint_level
+        int save_schema_version
+        blob snapshot
+    }
+    RUN_DEPENDENCIES {
+        string run_id PK, FK
+        string package_id PK, FK
+        string package_version PK, FK
+    }
+    CONTENT_PACKAGES {
+        string package_id PK
+        string package_version PK
+        string content_hash
+        string install_path
+    }

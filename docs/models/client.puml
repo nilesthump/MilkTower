@@ -1,0 +1,41 @@
+@startuml
+skinparam shadowing false
+skinparam defaultFontName "Noto Sans CJK SC"
+skinparam defaultFontSize 14
+skinparam packageStyle rectangle
+skinparam packageTitleAlignment left
+skinparam classAttributeIconSize 0
+skinparam ArrowColor #38607A
+skinparam packageBorderColor #8297A8
+skinparam classBorderColor #315569
+skinparam classBackgroundColor #F7FBFF
+skinparam classFontColor #153749
+skinparam linetype polyline
+hide members
+hide circle
+
+package "MilkPresentation · Axmol 主线程" #EDF5FF {
+  class RootScene
+  class BattleView
+  class InputAdapter
+  class AnimationDirector
+  RootScene *-- BattleView : 当前战斗页
+  RootScene *-- InputAdapter
+  RootScene *-- AnimationDirector
+}
+package "MilkViewModel" #E9F8F1 {
+  class InputGate
+  class BattleViewModel
+  class PlaybackState
+  class ViewStateStore
+  BattleViewModel *-- InputGate : 检查权限
+  BattleViewModel *-- PlaybackState : 播放进度
+  BattleViewModel --> ViewStateStore : 最新投影
+}
+class "Session · 应用层会话" as Session #FFF6E4
+InputAdapter --> BattleViewModel
+BattleView --> BattleViewModel
+AnimationDirector --> BattleViewModel
+BattleViewModel ..> Session : 提交命令
+ViewStateStore ..> Session : 订阅
+@enduml

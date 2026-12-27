@@ -1,0 +1,14 @@
+flowchart TD
+    L["本机 · Axmol 和 ViewModel"] -->|本地命令| S["单机或房主会话"]
+    R["局域网客机"] -->|TCP| N["网络适配器"]
+    N -->|远端命令| S
+    S -->|校验与调度| C["GameCore · 单线程规则裁决"]
+    D["只读规则目录"] --> C
+    C -->|提交状态与有序事件| P["会话生成增量与投影"]
+    P -->|本地投影| V["界面与动画"]
+    P -->|联机同步| B["网络适配器发往客机"]
+    P -->|稳定检查点| K["各设备独立保存"]
+    classDef core fill:#D4F2E6,stroke:#27765E,color:#103A30
+    classDef net fill:#FFF4D9,stroke:#BB8941,color:#633E1C
+    class S,C,P core
+    class R,N,B net

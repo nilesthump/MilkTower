@@ -1,0 +1,17 @@
+/build/
+/out/
+/.cache/
+/.gradle/
+/.idea/
+/.vs/
+CMakeUserPresets.json
+compile_commands.json
+**/local.properties
+*.keystore
+*.jks
+*.p12
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.DS_Store
+Thumbs.db

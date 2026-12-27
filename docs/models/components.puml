@@ -1,0 +1,40 @@
+@startuml
+skinparam defaultFontName Noto Sans CJK SC
+skinparam componentStyle uml2
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam componentBackgroundColor #F4F8FF
+skinparam componentBorderColor #486A8E
+skinparam ArrowColor #365779
+skinparam nodesep 25
+skinparam ranksep 32
+top to bottom direction
+package "表现" #F0F5FF {
+    [MilkPresentation] as UI
+    [MilkViewModel] as VM
+    UI --> VM
+}
+package "应用" #E7F6EF {
+    [MilkApplication] as APP
+    [MilkPorts] as PORT
+    APP --> PORT
+}
+package "基础设施" #FFF7E9 {
+    [MilkNetwork] as NET
+    [MilkPersistence] as DB
+    [MilkContent] as JSON
+    [MilkProtocol] as WIRE
+    [MilkSaveSchema] as SAVE
+    NET --> WIRE
+    DB --> SAVE
+    NET -[hidden]right- DB
+    DB -[hidden]right- JSON
+}
+[MilkCore] as CORE #DDF4EE
+VM --> APP : 命令与投影
+PORT --> CORE : 公开值类型
+APP --> CORE : 推进游戏
+NET --> PORT
+DB --> PORT
+JSON --> PORT
+@enduml

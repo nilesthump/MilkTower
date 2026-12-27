@@ -1,0 +1,24 @@
+sequenceDiagram
+    participant A as 玩家甲
+    participant H as 房主逻辑线程
+    participant B as 玩家乙
+    Note over A,B: 同一操作窗口，两端都看到版本 100
+    par 独立操作
+        A->>H: 甲抽牌，指令 A1
+    and
+        B->>H: 乙加盾，指令 B1
+    end
+    H->>H: 先处理 A1，提交版本 101
+    H-->>A: A1 成功，增量 100 → 101
+    H-->>B: 增量 100 → 101
+    H->>H: 按当前状态复核 B1，提交版本 102
+    H-->>A: 增量 101 → 102
+    Note over H,B: 乙在收到结果前掉线，房间暂停
+    B->>H: 恢复原会话，报告本地版本 101
+    alt 仍有连续增量
+        H-->>B: 补发 101 → 102
+    else 版本有缺口
+        H-->>B: 用版本 102 快照重建
+    end
+    B->>H: 核对未确认的 B1
+    H-->>B: 返回原结果，护盾只增加一次

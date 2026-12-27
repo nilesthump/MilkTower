@@ -1,0 +1,23 @@
+stateDiagram-v2
+    [*] --> Start
+    state "配置本局" as Start
+    state "本局进行中" as Run {
+        state "地图选路" as Map
+        state "节点初始化" as Enter
+        state "独立选择与统一提交" as Choice
+        state "战斗" as Battle
+        state "节点存档确认" as Save
+        [*] --> Map
+        Map --> Enter : 决策完成
+        Enter --> Choice : 剧情或商店
+        Enter --> Battle : 遭遇
+        Battle --> Choice : 战后奖励
+        Choice --> Save : 提交
+        Battle --> Save : 无奖励或失败
+        Save --> Map : 仍可推进
+        Save --> [*] : 终局
+    }
+    state "总结" as Finish
+    Start --> Run : 新局
+    Run --> Finish : 本局完成
+    Finish --> [*]

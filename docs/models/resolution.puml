@@ -1,0 +1,29 @@
+@startuml
+hide footbox
+skinparam shadowing false
+skinparam defaultFontName Noto Sans CJK SC
+skinparam ArrowColor #365970
+skinparam participantBackgroundColor #F1F7FF
+skinparam participantBorderColor #41627C
+skinparam sequenceLifeLineBorderColor #7494A4
+participant "动作调度器" as S
+participant "结算引擎" as R
+participant "效果执行器" as E
+participant "触发系统" as T
+S -> R : 执行队首动作
+loop 每个批次
+  R -> R : 固定目标顺序与声明的快照值
+  loop 批内每个子效果
+    R -> E : 复核来源、目标与前序结果
+    E --> R : 返回状态变化与有序事件
+    R -> R : 更新候选状态并暂存事件
+  end
+  R -> T : 交付本批事件
+  T --> R : 排序后的反应，已占用限次
+  loop 待处理反应
+    R -> R : 压栈并先完成子链
+  end
+  R -> R : 复核存活、胜负与继续条件
+end
+R --> S : 动作结果或可诊断的失败
+@enduml
