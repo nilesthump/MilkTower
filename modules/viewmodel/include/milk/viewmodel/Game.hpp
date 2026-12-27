@@ -3,6 +3,7 @@
 #include "milk/application/Run.hpp"
 #include "milk/core/BattleTypes.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -13,6 +14,19 @@
 namespace milk::viewmodel
 {
 using Names = std::map<battle::DefinitionId, std::string>;
+
+// 仅决定本局展示的角色。与战斗中的 CharacterId、牌组和随机流无关。
+struct Hero
+{
+    const char* sprite;
+    const char* name;
+};
+
+inline constexpr std::array kHeroes{Hero{"frog", "奶蛙"},
+                                    Hero{"egg", "奶蛋"},
+                                    Hero{"mouse", "奶鼠"},
+                                    Hero{"chicken", "奶鸡"},
+                                    Hero{"dog", "奶狗"}};
 
 struct Rect
 {
@@ -40,6 +54,7 @@ struct Item
 
 enum class Action
 {
+    ChooseHero,
     Route,
     Select,
     Target,
@@ -101,6 +116,7 @@ private:
     application::RunSetup mSetup;
     Names mNames;
     application::Run mRun;
+    std::size_t mHeroIndex = 0;
     std::optional<battle::CardId> mSelected;
     std::optional<Action> mOverlay;
     std::size_t mPage = 0;

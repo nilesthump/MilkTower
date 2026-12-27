@@ -219,7 +219,7 @@ void Game::drawMap(Screen& s) const
              " 层",
          23,
          kLilac);
-    sprite(s, {49, 191, 194, 194}, "frog");
+    sprite(s, {48, 199, 188, 188}, kHeroes[mHeroIndex].sprite);
     for (std::size_t i = 0; i < floors.size(); ++i)
     {
         const int x = 361 + static_cast<int>(i) * 746 /
@@ -271,6 +271,24 @@ void Game::drawMap(Screen& s) const
             box(s, {x - 57, y + 73, 114, 5}, kGold);
         }
     }
+    if (run.path.empty())
+    {
+        box(s, {0, 595, 1280, 125}, kInk, 222);
+        box(s, {0, 595, 1280, 3}, kBorder);
+        text(s, {14, 615, 226, 42}, "选择角色", 27, kMint);
+        text(s, {14, 658, 226, 32}, "再点击金色地点", 20, kGold);
+        for (std::size_t i = 0; i < kHeroes.size(); ++i)
+        {
+            const int x = 245 + static_cast<int>(i) * 203;
+            const Rect tile{x, 611, 189, 92};
+            const bool selected = mHeroIndex == i;
+            panel(s, tile, selected ? 0x214559 : kBlue, selected ? kMint : kBorder);
+            sprite(s, {x + 10, 617, 80, 80}, kHeroes[i].sprite);
+            text(s, {x + 88, 613, 91, 88}, kHeroes[i].name, 25, selected ? kMint : kWhite);
+            s.buttons.push_back({tile, Action::ChooseHero, static_cast<std::uint32_t>(i)});
+        }
+        return;
+    }
     panel(s, {298, 617, 684, 65}, kInk, kBorder);
     text(s,
          {314, 618, 652, 62},
@@ -290,12 +308,15 @@ void Game::drawBattle(Screen& s) const
     const bool boss = node.kind == NodeKind::Boss;
     panel(s, {38, 86, 286, 51}, kInk, kBorder);
     text(s, {42, 87, 278, 49}, node.name + "   ·   回合 " + to_string(state.turn), 21);
-    sprite(s, {140, 143, 196, 196}, "frog");
-    panel(s, {85, 340, 302, 48}, kInk, kBorder);
+    const auto& avatar = kHeroes[mHeroIndex];
+    sprite(s, {138, 142, 196, 196}, avatar.sprite);
+    panel(s, {71, 340, 330, 48}, kInk, kBorder);
+    text(s, {74, 340, 88, 48}, avatar.name, 23, kGold);
+    box(s, {161, 351, 2, 26}, kBorder);
     text(s,
-         {85, 340, 302, 48},
-         "能量 " + to_string(hero.energy) + "     护盾 " + to_string(hero.body.shields),
-         24,
+         {165, 340, 232, 48},
+         "能量 " + to_string(hero.energy) + "    护盾 " + to_string(hero.body.shields),
+         23,
          kMint);
     for (std::size_t i = 0; i < state.enemies.size(); ++i)
     {
@@ -480,7 +501,11 @@ Screen Game::screen() const
     }
     else
     {
-        text(s, {234, 10, 308, 52}, "奶蛙   /   星露远征", 22, kMint);
+        text(s,
+             {234, 10, 308, 52},
+             std::string(kHeroes[mHeroIndex].name) + "   /   星露远征",
+             22,
+             kMint);
     }
     button(s, {900, 9, 178, 52}, "牌组 " + to_string(state.deck.size()), Action::Deck);
     button(s, {1094, 9, 160, 52}, "重新开始", Action::Restart);
@@ -500,7 +525,7 @@ Screen Game::screen() const
         {
             const bool won = state.phase == RunPhase::Victory;
             text(s, {112, 111, 1056, 86}, won ? "登顶成功" : "远征失败", 57, won ? kGold : kRose);
-            sprite(s, {524, 210, 232, 232}, won ? "frog" : "king");
+            sprite(s, {524, 210, 232, 232}, won ? kHeroes[mHeroIndex].sprite : "king");
             text(s,
                  {64, 459, 1152, 55},
                  "抵达第 " + to_string(state.path.size()) + " 层     ·     牌组 " +

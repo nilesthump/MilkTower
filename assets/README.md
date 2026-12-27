@@ -1,6 +1,10 @@
 # 图形客户端资源
 
-[Valley.png](art/Valley.png) 和 [Atlas.png](art/Atlas.png) 是为本项目生成的原创像素风场景与透明精灵图集。前者用于地图、战斗与结算，后者包含奶蛙、蘑菇、蝙蝠、首领及八个图标。[场景代码](../modules/presentation/src/Scene.cpp)按原始像素矩形取样，替换图集时同步核对取样范围。首版没有角色逐帧动画。
+[Valley.png](art/Valley.png) 和 [Atlas.png](art/Atlas.png) 是为本项目生成的像素风场景与透明精灵图集。前者用于地图、战斗与结算，后者用于蘑菇、蝙蝠、首领及八个图标。图集左上角的旧主角已停用。[场景代码](../modules/presentation/src/Scene.cpp)按原始像素矩形取样，替换图集时同步核对取样范围。
+
+五张独立的透明 PNG 采用本项目确认的 AI 像素画。造型参考[奶氏家族图鉴](https://milkyfrog.com/company)，项目内没有打包网页原图。奶蛙采用[第二版全身图](art/heroes/frog.png)，其余为[奶蛋](art/heroes/egg.png)、[奶鼠](art/heroes/mouse.png)、[奶鸡](art/heroes/chicken.png)和[奶狗](art/heroes/dog.png)。本次用于非商业试玩，不提供第三方形象的授权声明。
+
+角色表中的资源键对应 `art/heroes/<键>.png`，区分大小写。引擎等比缩放，水平翻转奶蛙和奶鼠使其朝向敌人。缺图时显示角色名。当前只有静态立绘。
 
 `fonts/Tower.otf` 是 Noto Sans CJK SC Bold 的子集，使用 fontTools 从 NotoSansCJK-Bold.ttc 第 2 号字体（从 0 编号）提取并重命名。只含本次内置文字、基础拉丁字符及少量额外汉字。扩充文案时检查字形覆盖。
 

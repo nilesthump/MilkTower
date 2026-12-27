@@ -192,6 +192,12 @@ void Game::handle(Button button)
     const auto* state = mRun.battleState();
     switch (button.action)
     {
+        case Action::ChooseHero:
+            if (mRun.state().path.empty() && button.id < kHeroes.size())
+            {
+                mHeroIndex = button.id;
+            }
+            break;
         case Action::Route:
         {
             const int before = mRun.state().health;

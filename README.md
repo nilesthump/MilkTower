@@ -1,10 +1,10 @@
 # MilkTower
 
-用 **Axmol + C++20** 开发的单机爬塔卡牌游戏。当前可用奶蛙挑战四层星露之塔，途中选路、战斗、休息和扩充牌组。局域网合作仍在设计阶段。
+用 **Axmol + C++20** 开发的单机爬塔卡牌游戏。可以选奶蛙、奶蛋、奶鼠、奶鸡或奶狗挑战四层星露之塔，途中选路、战斗、休息和扩充牌组。局域网合作仍在设计阶段。
 
 ![奶蛙对战蘑菇和蝙蝠，五张起手牌与敌方意图](docs/screenshots/Battle.png)
 
-[查看选路画面](docs/screenshots/Map.png) · [客户端设计](docs/architecture/client.md) · [测试记录](docs/evidence.md)
+[查看选角与路线](docs/screenshots/Map.png) · [客户端设计](docs/architecture/client.md) · [测试记录](docs/evidence.md)
 
 ## 现在就玩
 
@@ -16,7 +16,9 @@
 | [Android arm64](https://github.com/nilesthump/MilkTower/actions/workflows/android.yml) | 解压 `MilkTower-Android-arm64`，安装其中的调试 APK，横屏游玩。最低 Android 8.0 |
 | [Windows 文字战斗](https://github.com/nilesthump/MilkTower/actions/workflows/headless.yml) | 解压 `MilkTower-Windows-Console`，双击 `Play.cmd`。仅用于单场规则实验 |
 
-点击金框地点选路。选中手牌后，单体牌点目标，其他牌点「打出卡牌」。点空白或按 Esc 取消。手牌超过五张时用两侧箭头翻页。顶部可检查本局牌组、抽牌堆、弃牌堆和已消耗的牌。
+在首层地图底部点选角色，默认选中奶蛙。点击金框地点就会锁定本局角色。单机每局一名角色，五人共用起始牌组和战斗规则。重新开始时保留上次选择，进场前可改选。
+
+选中手牌后，单体牌点目标，其他牌点「打出卡牌」。点空白或按 Esc 取消。手牌超过五张时用两侧箭头翻页。顶部可检查本局牌组、抽牌堆、弃牌堆和已消耗的牌。
 
 每回合抽五张。主动结束可撤销，确认后敌方行动。击败普通敌人后可以三选一或跳过奖励。营地只回复生命，首领战决定最终胜败。当前进度只在内存中保存，退出应用会丢失本局。
 

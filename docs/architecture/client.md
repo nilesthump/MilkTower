@@ -8,7 +8,9 @@
 
 [桌面与 Android 入口](../../apps/game/Main.cpp)装配规则目录和地图。[Axmol 场景](../../modules/presentation/src/Scene.cpp)负责事件监听、字体、图集与渲染。[Game](../../modules/viewmodel/src/Game.cpp)保存卡牌实例选择与弹层，[界面布局](../../modules/viewmodel/src/Screen.cpp)同时生成绘制内容和点击区域。1280 × 720 逻辑画面等比显示。坐标只用于命中测试，选路、目标、奖励和出牌都传稳定 ID。
 
-当前以单机主线程串行调用 [Run](../../modules/application/include/milk/application/Run.hpp)，每次输入完成后按最新状态刷新。视图模型测试直接点击同一套按钮坐标。完整的异步会话、多角色切换和动画播放队列是后续设计。
+当前以单机主线程串行调用 [Run](../../modules/application/include/milk/application/Run.hpp)，每次输入完成后按最新状态刷新。视图模型测试直接点击同一套按钮坐标。完整的异步会话、同场多角色切换和动画播放队列是后续设计。
+
+首层未选路时，玩家可在奶蛙、奶蛋、奶鼠、奶鸡、奶狗之间切换。视图模型保存[角色表](../../modules/viewmodel/include/milk/viewmodel/Game.hpp)中的选中位置，地图、战斗和登顶共用同一资源键。第一次选路后本局不再提供选角按钮，重新开始保留上次选择。角色选择只影响本地名称和贴图，五种形象共用规则角色、起始牌组和随机流。
 
 ## 从按钮到领域命令
 

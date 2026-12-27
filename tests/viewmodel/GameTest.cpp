@@ -8,11 +8,13 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -83,6 +85,61 @@ void tap(Game& game, Action action, std::optional<std::uint32_t> id = {})
 {
     const auto rect = findButton(game, action, id).rect;
     game.tap(rect.x + rect.w / 2, rect.y + rect.h / 2);
+}
+
+bool hasSprite(const Game& game, std::string_view key)
+{
+    return std::ranges::any_of(game.screen().items,
+                               [key](const Item& item)
+                               {
+                                   return item.kind == Kind::Sprite && item.value == key;
+                               });
+}
+
+TEST_F(GameScreen, FiveHeroesShareTheSameRouteDeckAndOpeningBattle)
+{
+    constexpr std::array kSprites{"frog", "egg", "mouse", "chicken", "dog"};
+    Game baseline(mSetup, mNames);
+    const auto initial = baseline.run().state();
+    tap(baseline, Action::Route, 11);
+    ASSERT_NE(baseline.run().battleState(), nullptr);
+    EXPECT_TRUE(hasSprite(baseline, "frog"));
+
+    for (std::uint32_t id = 0; id < kSprites.size(); ++id)
+    {
+        SCOPED_TRACE(kSprites[id]);
+        Game game(mSetup, mNames);
+        EXPECT_EQ(std::ranges::count(game.screen().buttons, Action::ChooseHero, &Button::action),
+                  5);
+        tap(game, Action::ChooseHero, id == 0 ? 1 : 0);
+        tap(game, Action::ChooseHero, id);
+        EXPECT_EQ(game.run().state().choices, initial.choices);
+        EXPECT_EQ(game.run().state().deck, initial.deck);
+        EXPECT_TRUE(game.run().state().path.empty());
+        tap(game, Action::Route, 11);
+        ASSERT_NE(game.run().battleState(), nullptr);
+        EXPECT_FALSE(has(game, Action::ChooseHero));
+        EXPECT_TRUE(hasSprite(game, kSprites[id]));
+        EXPECT_EQ(*game.run().battleState(), *baseline.run().battleState());
+    }
+}
+
+TEST_F(GameScreen, DeckOverlayBlocksHeroChangesAndRestartAllowsReselection)
+{
+    Game game(mSetup, mNames);
+    tap(game, Action::ChooseHero, 2);
+    const auto covered = findButton(game, Action::ChooseHero, 4).rect;
+    tap(game, Action::Deck);
+    EXPECT_FALSE(has(game, Action::ChooseHero));
+    game.tap(covered.x + covered.w / 2, covered.y + covered.h / 2);
+    game.back();
+    tap(game, Action::Route, 11);
+    EXPECT_TRUE(hasSprite(game, "mouse"));
+    tap(game, Action::Restart);
+    tap(game, Action::NewRun);
+    tap(game, Action::ChooseHero, 4);
+    tap(game, Action::Route, 11);
+    EXPECT_TRUE(hasSprite(game, "dog"));
 }
 
 TEST_F(GameScreen, SelectedCardHitsOnlyChosenTargetAndCancelSpendsNothing)
@@ -292,11 +349,16 @@ void playFromPage(Game& game)
 TEST_F(GameScreen, WinsShippedTowerWithOnlyVisibleControls)
 {
     Game game(mSetup, mNames);
+    tap(game, Action::ChooseHero, 3);
     for (int step = 0; step < 256 && game.run().state().phase != RunPhase::Victory; ++step)
     {
         SCOPED_TRACE(step);
         const auto& state = game.run().state();
         ASSERT_NE(state.phase, RunPhase::Defeat);
+        if (!state.path.empty())
+        {
+            EXPECT_FALSE(has(game, Action::ChooseHero));
+        }
         if (state.phase == RunPhase::Map)
         {
             tap(game, Action::Route, state.choices.at(0));
@@ -316,9 +378,19 @@ TEST_F(GameScreen, WinsShippedTowerWithOnlyVisibleControls)
     }
     ASSERT_EQ(game.run().state().phase, RunPhase::Victory);
     EXPECT_GT(game.run().state().deck.size(), mSetup.deck.size());
+    EXPECT_TRUE(hasSprite(game, "chicken"));
+    EXPECT_TRUE(std::ranges::any_of(game.screen().items,
+                                    [](const Item& item)
+                                    {
+                                        return item.kind == Kind::Text &&
+                                               item.value.find("奶鸡") != std::string::npos;
+                                    }));
     tap(game, Action::NewRun);
     EXPECT_EQ(game.run().state().phase, RunPhase::Map);
     EXPECT_EQ(game.run().state().deck.size(), mSetup.deck.size());
+    EXPECT_TRUE(has(game, Action::ChooseHero));
+    tap(game, Action::Route, 11);
+    EXPECT_TRUE(hasSprite(game, "chicken"));
 }
 } // namespace
 } // namespace milk::viewmodel

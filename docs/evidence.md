@@ -1,13 +1,16 @@
 # 最新验证摘要
 
-**单机爬塔与图形客户端**　[美术接入版本](https://github.com/nilesthump/MilkTower/commit/a2b3d505b83841381139cf9e1cae61bd60bb0328)。复现见[构建与测试](development/build.md)，用例对应关系见[规则样例](gameplay/README.md)。
+**单机选角与实战**　Linux 本地 Debug 和 Release 各 64/64 通过，公开头单独编译通过。[界面测试](../tests/viewmodel/GameTest.cpp)核对五角色同种子开局、弹层阻断、首次选路后锁定、登顶与重开。复现见[构建与测试](development/build.md)，用例对应关系见[规则样例](gameplay/README.md)。
+
+本地运行 Axmol Release 客户端，在虚拟显示器上逐一点击[五个选角按钮](screenshots/Map.png)，再点苔石小径进入[首场战斗](screenshots/Battle.png)。五局均完成选牌和指定目标。奶蛙、奶鸡的击掌造成 3 点伤害，奶鼠、奶狗的重击造成 10 点伤害，奶蛋的飞针造成 10 点伤害并抽一张。每次启动会重新洗牌，复测时按实际手牌操作。
+
+下表中远端构建和运行时检查记录对应[首版客户端](https://github.com/nilesthump/MilkTower/commit/a2b3d505b83841381139cf9e1cae61bd60bb0328)。
 
 | 范围 | 结果 | 覆盖边界 |
 | --- | --- | --- |
 | Debug 与 Release | [四组均 62/62](https://github.com/nilesthump/MilkTower/actions/runs/52144032057) | Windows 与 Linux 分别执行 Debug 和 Release。原 41 项加 5 项牌组、7 项爬塔和 9 项界面测试。公开头单独编译通过 |
 | Windows x64 | [构建通过](https://github.com/nilesthump/MilkTower/actions/runs/52144032015) | Release GUI 可执行文件、运行时 DLL、着色器与资源。核对下载 ZIP 校验值、可执行格式和打包资源 |
 | Android arm64 | [构建通过](https://github.com/nilesthump/MilkTower/actions/runs/52144032054) | 调试 APK 的 v2 签名、JNI 入口、arm64 库、16 KiB 对齐、54 个着色器、中文字体、两张像素素材与四份 JSON |
-| Axmol 实际画面 | [地图](screenshots/Map.png)与[首场战斗](screenshots/Battle.png) | Linux 虚拟显示器软件渲染，读取首帧后在逻辑坐标 (361, 283) 选路，再读取战斗帧。两张图均由引擎截图，并人工核对手牌、血条、中文和精灵 |
 | 牌组与地图 | 通过 | 起手、换回合弃牌、重洗、消耗、退款、跨战斗生命与选牌。测试使用真实 JSON，在两条路径覆盖全部七个节点 |
 | 控件交互 | 通过 | 通过界面按钮坐标选路、翻页、指定目标、结束与撤销、奖励、首领胜利、战败重开。翻页会清除上一页的选中状态 |
 | 仅用 JSON 加牌 | 通过 | 编译后从 3 张增加到 6 张，逐张检查[即时与延迟结果](gameplay/README.md)。另加临时牌并将伤害 4 改为 7，剩余生命 6 变为 3。可执行文件前后 SHA-256 相同 |

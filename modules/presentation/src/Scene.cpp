@@ -55,8 +55,7 @@ struct Region
     viewmodel::Rect bounds;
 };
 
-constexpr std::array kRegions{Region{"frog", {23, 25, 338, 332}},
-                              Region{"cap", {382, 56, 316, 294}},
+constexpr std::array kRegions{Region{"cap", {382, 56, 316, 294}},
                               Region{"bat", {706, 81, 376, 250}},
                               Region{"king", {1062, 8, 384, 352}},
                               Region{"heart", {63, 432, 254, 227}},
@@ -70,6 +69,22 @@ constexpr std::array kRegions{Region{"frog", {23, 25, 338, 332}},
 
 ax::Sprite* image(const Item& item)
 {
+    const auto& heroes = viewmodel::kHeroes;
+    if (std::ranges::find(heroes, item.value, &viewmodel::Hero::sprite) != heroes.end())
+    {
+        const auto path = "art/heroes/" + item.value + ".png";
+        if (!ax::FileUtils::getInstance()->isFileExist(path))
+        {
+            return nullptr;
+        }
+        auto* node = ax::Sprite::create(path);
+        if (node && (item.value == "frog" || item.value == "mouse"))
+        {
+            // 左侧站位朝向右侧敌人，保留原始贴图。
+            node->setFlippedX(true);
+        }
+        return node;
+    }
     const bool landscape = item.value == "tower" || item.value == "arena";
     const char* path = landscape ? "art/Valley.png" : "art/Atlas.png";
     if (!ax::FileUtils::getInstance()->isFileExist(path))
@@ -129,12 +144,14 @@ void draw(ax::Scene& scene, const Item& item)
         return;
     }
     // 缺图时保留可见战位与图标提示，文字、点击区域及规则不依赖素材。
-    const bool hero = item.value == "frog";
+    const auto& heroes = viewmodel::kHeroes;
+    const auto found = std::ranges::find(heroes, item.value, &viewmodel::Hero::sprite);
+    const bool hero = found != heroes.end();
     draw(scene,
          {Kind::Box,
           {r.x + r.w / 8, r.y + r.h / 8, r.w * 3 / 4, r.h * 3 / 4},
           hero ? 0x82efc1u : 0xffcc83u});
-    label(scene, {Kind::Text, r, 0x16152e, 22, hero ? "奶蛙" : item.value});
+    label(scene, {Kind::Text, r, 0x16152e, 22, hero ? found->name : item.value});
 }
 
 void repaint(ax::Scene& scene, const Game& game)
