@@ -512,7 +512,7 @@ void act(Tower& run, const content::RuleCatalog& catalog)
 }
 
 // 加载客户端同一套牌与地图。每次都选第一条或最后一条路，两局覆盖全部节点。
-void playBothBranches(const std::filesystem::path& map)
+void playBothBranches(const std::filesystem::path& map, std::size_t avatar = 0)
 {
     const std::filesystem::path root{MILK_CONTENT_DIR};
     content::CatalogLoader loader;
@@ -521,7 +521,8 @@ void playBothBranches(const std::filesystem::path& map)
     const auto catalog = loader.current();
     const auto loaded = game::loadTower(map, *catalog);
     ASSERT_TRUE(std::holds_alternative<RunSetup>(loaded)) << std::get<std::string>(loaded);
-    const auto& setup = std::get<RunSetup>(loaded);
+    auto setup = std::get<RunSetup>(loaded);
+    setup.avatars = {avatar};
     ASSERT_NE(catalog->find(DefinitionId{202}), nullptr);
     EXPECT_TRUE(catalog->find(DefinitionId{202})->exhaust);
     std::set<NodeId> visited;
@@ -529,6 +530,7 @@ void playBothBranches(const std::filesystem::path& map)
     {
         SCOPED_TRACE(takeLast);
         Tower run = std::get<Tower>(Tower::create(setup));
+        const auto initialSize = run.state().deck.size();
         for (int step = 0; step < 256 && run.state().phase != RunPhase::Victory; ++step)
         {
             SCOPED_TRACE(step);
@@ -560,7 +562,7 @@ void playBothBranches(const std::filesystem::path& map)
             }
         }
         EXPECT_EQ(run.state().phase, RunPhase::Victory);
-        EXPECT_GT(run.state().deck.size(), setup.deck.size());
+        EXPECT_GT(run.state().deck.size(), initialSize);
     }
     EXPECT_EQ(visited.size(), setup.nodes.size());
 }
@@ -572,7 +574,12 @@ TEST(TowerRun, LegacyFourFloorMapReachesBossVictoryThroughBothBranches)
 
 TEST(TowerRun, ShippedDataReachesBossVictoryThroughBothBranches)
 {
-    playBothBranches(std::filesystem::path{MILK_CONTENT_DIR} / "tower.json");
+    for (std::size_t avatar = 0; avatar < 5; ++avatar)
+    {
+        SCOPED_TRACE(avatar);
+        ASSERT_NO_FATAL_FAILURE(
+            playBothBranches(std::filesystem::path{MILK_CONTENT_DIR} / "tower.json", avatar));
+    }
 }
 } // namespace
 } // namespace milk::application

@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "cards": [
+    {
+      "id": 401,
+      "name": "荷叶跳",
+      "cost": 0,
+      "exhaust": true,
+      "steps": [
+        { "type": "draw", "count": 1, "id": "leap" },
+        { "type": "gainEnergy", "amount": 1, "when": { "type": "drawn", "from": "leap" } }
+      ]
+    },
+    {
+      "id": 402,
+      "name": "水弹",
+      "cost": 1,
+      "steps": [
+        { "type": "attack", "amount": 4, "hits": 3, "id": "splash" },
+        { "type": "gainEnergy", "amount": 1, "when": { "type": "damaged", "from": "splash" } }
+      ]
+    },
+    {
+      "id": 403,
+      "name": "蛙鸣",
+      "cost": 1,
+      "steps": [
+        { "type": "attack", "amount": 6, "target": "allEnemies", "id": "echo" },
+        { "type": "gainEnergy", "amount": 1, "team": true, "when": { "type": "damaged", "from": "echo" } }
+      ]
+    },
+    {
+      "id": 404,
+      "name": "涌泉",
+      "cost": 1,
+      "steps": [
+        { "type": "attack", "amount": 9, "id": "spring" },
+        { "type": "drain", "from": "spring", "id": "sip" },
+        { "type": "draw", "count": 1, "when": { "type": "restored", "from": "sip" } }
+      ]
+    },
+    {
+      "id": 405,
+      "name": "暴雨",
+      "cost": 2,
+      "steps": [
+        { "type": "attack", "amount": 5, "hits": 5, "target": "randomEnemy", "id": "rain" },
+        { "type": "killReward", "from": "rain", "amount": 2 }
+      ]
+    }
+  ]
+}

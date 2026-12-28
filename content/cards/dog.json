@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "cards": [
+    {
+      "id": 441,
+      "name": "犬牙",
+      "cost": 1,
+      "steps": [
+        { "type": "attack", "amount": 10, "id": "bite" },
+        { "type": "drain", "from": "bite" }
+      ]
+    },
+    {
+      "id": 442,
+      "name": "星骨",
+      "cost": 0,
+      "exhaust": true,
+      "steps": [
+        { "type": "heal", "amount": 7 },
+        { "type": "gainEnergy", "amount": 1, "team": true }
+      ]
+    },
+    {
+      "id": 443,
+      "name": "守望",
+      "cost": 1,
+      "steps": [
+        { "type": "shield", "count": 1 },
+        { "type": "attack", "amount": 7, "id": "guard" },
+        { "type": "gainEnergy", "amount": 1, "team": true, "when": { "type": "damaged", "from": "guard" } }
+      ]
+    },
+    {
+      "id": 444,
+      "name": "追猎",
+      "cost": 1,
+      "targetLoss": "retarget",
+      "steps": [
+        { "type": "attack", "amount": 9 },
+        { "type": "attack", "amount": 8, "when": { "type": "wounded" } }
+      ]
+    },
+    {
+      "id": 445,
+      "name": "狼嚎",
+      "cost": 2,
+      "steps": [
+        { "type": "attack", "amount": 9, "hits": 2, "target": "allEnemies", "id": "howl" },
+        { "type": "drain", "from": "howl", "id": "moon" },
+        { "type": "gainEnergy", "amount": 1, "team": true, "when": { "type": "restored", "from": "moon" } }
+      ]
+    }
+  ]
+}

@@ -1,5 +1,7 @@
 #include "milk/viewmodel/Game.hpp"
 
+#include "ScreenParts.hpp"
+
 #include <algorithm>
 #include <charconv>
 #include <string_view>
@@ -168,10 +170,20 @@ void Game::drawLan(Screen& s) const
             const int x = 225 + static_cast<int>(i) * 168;
             const Rect tile{x, 224, 154, 190};
             const bool own = i == mHeroIndex;
-            panel(s, tile, own ? 0x214559 : kSlate, own ? kMint : kEdge);
+            const auto accent = ui::kDeckTints[i];
+            panel(s, tile, own ? 0x283751 : kSlate, own ? accent : kEdge);
             s.items.push_back({Kind::Sprite, {x + 13, 230, 128, 128}, 0, 0, kHeroes[i].sprite});
-            text(s, {x, 357, 154, 46}, kHeroes[i].name, 23, own ? kMint : kPaper);
+            text(s, {x, 357, 154, 46}, kHeroes[i].name, 23, accent);
             s.buttons.push_back({tile, Action::ChooseHero, static_cast<unsigned>(i)});
+        }
+        if (!mSetup.loadouts.empty())
+        {
+            const auto& set = mSetup.loadouts[mHeroIndex];
+            text(s,
+                 {205, 423, 870, 42},
+                 set.name + "   ·   " + set.style,
+                 23,
+                 ui::kDeckTints[mHeroIndex]);
         }
         button(s, {266, 472, 356, 75}, "创建房间", Action::Host, kGold);
         button(s, {658, 472, 356, 75}, "加入房间", Action::Search, kMint);

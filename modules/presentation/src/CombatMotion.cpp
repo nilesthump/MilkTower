@@ -1,8 +1,5 @@
 #include "CombatMotion.hpp"
 #include "CombatEffects.hpp"
-#if defined(MILK_PLAY_AUDIO)
-#include "audio/AudioEngine.h"
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -34,13 +31,6 @@ bool restores(const viewmodel::Beat& beat)
 
 void CombatMotion::reset()
 {
-#if defined(MILK_PLAY_AUDIO)
-    for (auto id : mSounds)
-    {
-        ax::AudioEngine::stop(id);
-    }
-    mSounds.clear();
-#endif
     mActors.clear();
     mNumbers.clear();
     mCues.clear();
@@ -95,7 +85,6 @@ void CombatMotion::start(ax::Node& layer,
         return;
     }
     mFont = plan.font;
-    mAudio = plan.audio;
     mFallTime = plan.timing.fall;
     const auto timeline = sequence(beats, plan.timing);
     for (auto& beat : beats)
@@ -147,19 +136,6 @@ void CombatMotion::number(int id, const std::string& text, int strike, bool guar
 void CombatMotion::apply(const Cue& cue)
 {
     const auto& beat = cue.beat;
-#if defined(MILK_PLAY_AUDIO)
-    const bool fall = std::ranges::any_of(beat.impacts, &viewmodel::Impact::died);
-    const auto key = fall ? "fall" : (beat.impacts.empty() ? "cast" : "strike");
-    const auto sound = mAudio.find(key);
-    if (sound != mAudio.end() && ax::FileUtils::getInstance()->isFileExist(sound->second))
-    {
-        const auto id = ax::AudioEngine::play2d(sound->second);
-        if (id != ax::AudioEngine::INVALID_AUDIO_ID)
-        {
-            mSounds.push_back(id);
-        }
-    }
-#endif
     for (const auto& hit : beat.impacts)
     {
         auto& target = mActors.at(hit.target);
@@ -205,8 +181,14 @@ void CombatMotion::sample(Cue& cue)
         return;
     }
     auto& source = mActors.at(cue.beat.source);
+    if (!cue.launched && mTime >= cue.launch && !cue.beat.impacts.empty() && !restores(cue.beat))
+    {
+        mSound.play("strike", .52f, true);
+        cue.launched = true;
+    }
     if (after >= 0 && !cue.applied)
     {
+        mSound.play(impactCue(cue.beat), .82f, true);
         apply(cue);
         cue.applied = true;
     }

@@ -40,6 +40,13 @@ def preview_version(root, attempt):
         raise ValueError("CI 编号需要完整 Git 历史")
     if not 1 <= attempt <= 99:
         raise ValueError("CI 尝试次数应在 1 到 99 之间")
+    # 仅本次主线开发包允许按提交尾注原号重建，下一次提交自动恢复常规计数。
+    if os.environ.get("GITHUB_REF") == "refs/heads/main" and os.environ.get("GITHUB_EVENT_NAME") == "push":
+        override = git(root, "log", "-1", "--format=%(trailers:key=Rebuild-Preview,valueonly)")
+        if override:
+            version, number = override.split("+")
+            check_version(version, int(number))
+            return version, int(number)
     timestamp = int(git(root, "show", "-s", "--format=%ct", "HEAD"))
     month = datetime.fromtimestamp(timestamp, timezone(timedelta(hours=8))).strftime("%Y.%m")
     tags = git(root, "tag", "--list", f"v{month}.*", "--merged", "HEAD").splitlines()

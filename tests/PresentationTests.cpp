@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
@@ -50,13 +51,41 @@ TEST(ClientPlan, ShipsTwoLayoutsWithOneVisualMapping)
     EXPECT_EQ(android.pictures.at("cap").region->x, 382);
     EXPECT_TRUE(desktop.pictures.at("frog").flip);
     EXPECT_FALSE(desktop.pictures.at("dog").flip);
-    EXPECT_TRUE(desktop.audio.empty());
+    ASSERT_EQ(desktop.audio.size(), 13U);
+    EXPECT_EQ(desktop.audio, android.audio);
+    for (const auto& [key, file] : desktop.audio)
+    {
+        std::ifstream stream(std::string(MILK_SOURCE_DIR) + "/assets/" + file, std::ios::binary);
+        ASSERT_TRUE(stream) << key;
+        std::string header(4, ' ');
+        stream.read(header.data(), 4);
+        EXPECT_EQ(header, file.ends_with(".ogg") ? "OggS" : "RIFF") << key;
+    }
     EXPECT_EQ(android.translate("出牌"), "出牌");
     EXPECT_EQ(desktop.toolbar.size(), 2U);
     const auto remapped =
         parseClientPlan(replace("\"captions\": {}", "\"captions\": {\"加速\":\"Fast\"}"),
                         "desktop");
     EXPECT_EQ(std::get<ClientPlan>(remapped).translate("加速"), "Fast");
+}
+
+TEST(ClientPlan, SwitchesThemesAtBattleBoundariesAndPicksOneSoundPerImpactBatch)
+{
+    using viewmodel::Ambience;
+    EXPECT_EQ(themeFor(Ambience::Map), "map");
+    EXPECT_EQ(themeFor(Ambience::Boss), "boss");
+    EXPECT_EQ(themeFor(Ambience::Battle), "battle");
+    EXPECT_EQ(themeFor(Ambience::Reward), "map");
+    EXPECT_EQ(themeFor(Ambience::Victory), "map");
+    EXPECT_EQ(themeFor(Ambience::Defeat), "map");
+    Beat beat{0, {}};
+    EXPECT_EQ(impactCue(beat), "cast");
+    beat.impacts.push_back({1, 0, true, false, false, 4, 10});
+    EXPECT_EQ(impactCue(beat), "block");
+    beat.impacts.push_back({2, 1, false, false, false, 3, 10});
+    EXPECT_EQ(impactCue(beat), "hit");
+    beat.impacts.back().died = true;
+    EXPECT_EQ(impactCue(beat), "fall");
 }
 
 TEST(ClientPlan, RejectsInvalidOrUnregisteredBindingsAndAssets)
@@ -66,6 +95,10 @@ TEST(ClientPlan, RejectsInvalidOrUnregisteredBindingsAndAssets)
                                   replace("\"skip\"", "\"use\""),
                                   replace("\"speed\"", "\"skip\""),
                                   replace("art/Valley.png", "art/../Valley.png"),
+                                  replace("audio/map.ogg", "audio/../map.ogg"),
+                                  replace("audio/hit.wav", "audio/hit.ogg"),
+                                  replace("audio/boss.ogg", "audio/boss.wav"),
+                                  replace("\"strike\":", "\"unknown\":"),
                                   replace("\"flight\": 0.27", "\"flight\": 0"),
                                   replace("1090, 630", "1400, 630"),
                                   replace("\"scope\": \"run\"", "\"scope\": \"network\""),
@@ -184,6 +217,47 @@ TEST(ClientPlan, EvictsOldestInactiveOnlyAndHandlesDecodeFailure)
     assets.complete("missing", 0);
     EXPECT_TRUE(assets.settled());
     EXPECT_FALSE(assets.available("missing"));
+}
+
+TEST(ClientPlan, CardIllustrationsStayInsideTheirOwnAtlasCells)
+{
+    const auto plan = profile();
+    for (const bool hero : {false, true})
+    {
+        const auto path = hero ? "art/HeroCards.png" : "art/CoreCards.png";
+        std::ifstream atlas(std::string(MILK_SOURCE_DIR) + "/assets/" + path, std::ios::binary);
+        // PNG 的 IHDR 中，宽度与高度各占四个大端字节。
+        atlas.seekg(16);
+        const auto dimension = [&]
+        {
+            std::uint32_t value = 0;
+            for (int i = 0; i < 4; ++i)
+            {
+                value = value * 256 + static_cast<unsigned char>(atlas.get());
+            }
+            return static_cast<int>(value);
+        };
+        const int width = dimension();
+        const int height = dimension();
+        ASSERT_TRUE(atlas.good());
+        const int cells = hero ? 5 : 3;
+        for (int row = 0; row < cells; ++row)
+        {
+            for (int col = 0; col < cells; ++col)
+            {
+                const int id = (hero ? 401 + 10 * row : 1 + 100 * row) + col;
+                const auto& art = plan.pictures.at("card." + std::to_string(id));
+                EXPECT_EQ(art.file, path);
+                ASSERT_TRUE(art.region);
+                const auto rect = *art.region;
+                EXPECT_EQ(rect.w, 2 * rect.h);
+                EXPECT_GT(rect.x, width * col / cells);
+                EXPECT_GT(rect.y, height * row / cells);
+                EXPECT_LT(rect.x + rect.w, width * (col + 1) / cells);
+                EXPECT_LT(rect.y + rect.h, height * (row + 1) / cells);
+            }
+        }
+    }
 }
 } // namespace
 } // namespace milk::presentation

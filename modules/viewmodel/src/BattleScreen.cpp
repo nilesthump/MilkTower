@@ -24,8 +24,8 @@ using namespace battle;
 Button handPose(std::uint32_t id, float slot, float lift)
 {
     // 同一条圆弧用于静止布局、直接拖动和吸附。屏幕上方为圆弧顶点。
-    constexpr float kRadius = 855.0f;
-    const float angle = slot * 10.8f;
+    constexpr float kRadius = 1065.0f;
+    const float angle = slot * 10.0f;
     const float radians = angle * std::numbers::pi_v<float> / 180;
     const float scale = 0.94f - 0.09f * std::abs(slot) + 0.11f * lift;
     const int w = static_cast<int>(std::lround(204 * scale));

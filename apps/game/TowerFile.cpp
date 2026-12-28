@@ -336,6 +336,58 @@ application::Mode readMode(const Json& item)
     return mode;
 }
 
+std::vector<battle::DefinitionId>
+readCards(const Json& entries, const content::RuleCatalog& catalog, bool rewards)
+{
+    std::vector<battle::DefinitionId> result;
+    std::set<battle::DefinitionId> seen;
+    for (const auto& card : list(entries, 1, 100))
+    {
+        const battle::DefinitionId id{number(card)};
+        const auto* definition = catalog.find(id);
+        if (!definition)
+        {
+            throw std::invalid_argument("牌组引用未知卡牌 " + card.dump());
+        }
+        if (rewards && (definition->kind != battle::ActionKind::Card || !seen.insert(id).second))
+        {
+            throw std::invalid_argument("奖励必须是互异的卡牌 " + card.dump());
+        }
+        result.push_back(id);
+    }
+    return result;
+}
+
+std::string readLabel(const Json& field)
+{
+    auto text = field.get<std::string>();
+    if (text.size() > 24 || text.find_first_not_of(' ') == text.npos ||
+        std::ranges::any_of(text,
+                            [](unsigned char c)
+                            {
+                                return c < 32 || c == 127;
+                            }))
+    {
+        throw std::invalid_argument("牌组名和玩法提示应为 1 到 24 字节的可见文本");
+    }
+    return text;
+}
+
+std::vector<application::Loadout>
+readLoadouts(const Json& entries, const content::RuleCatalog& catalog, std::size_t avatarCount)
+{
+    std::vector<application::Loadout> result;
+    for (const auto& kit : list(entries, avatarCount, 5))
+    {
+        check(kit, {"name", "style", "deck", "rewards"});
+        result.push_back({readLabel(kit.at("name")),
+                          readLabel(kit.at("style")),
+                          readCards(kit.at("deck"), catalog, false),
+                          readCards(kit.at("rewards"), catalog, true)});
+    }
+    return result;
+}
+
 application::NodeOption readOption(const Json& item, const content::RuleCatalog& catalog)
 {
     check(item,
@@ -526,6 +578,7 @@ std::variant<application::RunSetup, std::string> loadTower(const std::filesystem
                    "handSize",
                    "entries",
                    "deck",
+                   "loadouts",
                    "floors",
                    "stage",
                    "mode",
@@ -533,6 +586,10 @@ std::variant<application::RunSetup, std::string> loadTower(const std::filesystem
             setup.stage = readStage(doc.at("stage"));
             setup.mode = readMode(doc.at("mode"));
             setup.scale = readScale(doc.at("scale"));
+            if (doc.contains("loadouts"))
+            {
+                setup.loadouts = readLoadouts(doc.at("loadouts"), catalog, setup.mode.avatarCount);
+            }
         }
         else
         {
@@ -545,15 +602,7 @@ std::variant<application::RunSetup, std::string> loadTower(const std::filesystem
         setup.handSize = stat(doc.at("handSize"), 1, 10);
         setup.maxHealth = stat(doc.at("maxHealth"));
         setup.entries = links(doc.at("entries"));
-        for (const auto& card : list(doc.at("deck"), 1, 100))
-        {
-            const battle::DefinitionId id{number(card)};
-            if (!catalog.find(id))
-            {
-                return "初始牌组引用未知卡牌 " + card.dump();
-            }
-            setup.deck.push_back(id);
-        }
+        setup.deck = readCards(doc.at("deck"), catalog, false);
         const auto& floors = list(doc.at("floors"), 2, 5);
         for (std::size_t i = 0; i < floors.size(); ++i)
         {

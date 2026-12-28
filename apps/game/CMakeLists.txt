@@ -19,7 +19,7 @@ foreach(feature EXT_HINT ENABLE_MSEDGE_WEBVIEW2 ENABLE_MFMEDIA ENABLE_MEDIA ENAB
         ENABLE_3D ENABLE_PHYSICS ENABLE_CONSOLE ENABLE_HTTP ENABLE_WEBSOCKET)
     set(AX_${feature} OFF CACHE BOOL "" FORCE)
 endforeach()
-option(MILK_PLAY_AUDIO "Enable optional local audio cues" OFF)
+option(MILK_PLAY_AUDIO "Enable local music and sound effects" ON)
 set(AX_ENABLE_AUDIO ${MILK_PLAY_AUDIO} CACHE BOOL "" FORCE)
 include(AXBuildSet)
 add_subdirectory("${_AX_ROOT}/core" "${ENGINE_BINARY_PATH}/axmol/core")
@@ -30,11 +30,12 @@ add_library(MilkPresentation STATIC
     "${MILK_ROOT}/modules/presentation/src/Puppet.cpp"
     "${MILK_ROOT}/modules/presentation/src/CombatEffects.cpp"
     "${MILK_ROOT}/modules/presentation/src/CombatMotion.cpp"
+    "${MILK_ROOT}/modules/presentation/src/SoundStage.cpp"
 )
 target_include_directories(MilkPresentation PUBLIC "${MILK_ROOT}/modules/presentation/include")
 target_link_libraries(MilkPresentation PUBLIC MilkViewModel MilkClientPlan ${_AX_CORE_LIB})
 if(MILK_PLAY_AUDIO)
-    target_compile_definitions(MilkPresentation PRIVATE MILK_PLAY_AUDIO=1)
+    target_compile_definitions(MilkPresentation PUBLIC MILK_PLAY_AUDIO=1)
 endif()
 if(ANDROID)
     add_library(MilkTower SHARED Main.cpp CompatibilityArt.cpp)
@@ -50,6 +51,11 @@ endif()
 ax_setup_app_config(MilkTower)
 if(WINDOWS)
     ax_sync_target_dlls(MilkTower)
+    if(MILK_PLAY_AUDIO AND TARGET OpenAL)
+        add_custom_command(TARGET MilkTower POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:OpenAL>" "$<TARGET_FILE_DIR:MilkTower>"
+            VERBATIM)
+    endif()
 endif()
 ax_setup_app_props(MilkTower)
 

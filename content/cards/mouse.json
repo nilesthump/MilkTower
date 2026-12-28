@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "cards": [
+    {
+      "id": 421,
+      "name": "偷运",
+      "cost": 0,
+      "exhaust": true,
+      "steps": [
+        { "type": "draw", "count": 2 },
+        { "type": "shield", "count": 1 }
+      ]
+    },
+    {
+      "id": 422,
+      "name": "飞镖",
+      "cost": 1,
+      "steps": [
+        { "type": "draw", "count": 1, "id": "pocket" },
+        { "type": "attack", "amount": 8 },
+        { "type": "attack", "amount": 5, "target": "randomEnemy", "when": { "type": "drawn", "from": "pocket" } }
+      ]
+    },
+    {
+      "id": 423,
+      "name": "影袭",
+      "cost": 1,
+      "priority": 3,
+      "steps": [
+        { "type": "attack", "amount": 13, "id": "strike" },
+        { "type": "draw", "count": 2, "when": { "type": "killed", "from": "strike" } },
+        { "type": "killReward", "from": "strike", "amount": 1 }
+      ]
+    },
+    {
+      "id": 424,
+      "name": "踏月",
+      "cost": 1,
+      "steps": [
+        { "type": "draw", "count": 1, "id": "moon" },
+        { "type": "attack", "amount": 7, "target": "randomEnemy" },
+        { "type": "gainEnergy", "amount": 1, "when": { "type": "drawn", "from": "moon" } }
+      ]
+    },
+    {
+      "id": 425,
+      "name": "月牙刃",
+      "cost": 2,
+      "targetLoss": "retarget",
+      "steps": [
+        { "type": "attack", "amount": 11, "hits": 2, "id": "blade" },
+        { "type": "drain", "from": "blade", "when": { "type": "wounded" } }
+      ]
+    }
+  ]
+}

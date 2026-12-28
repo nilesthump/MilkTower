@@ -20,7 +20,7 @@ android {
         }
         externalNativeBuild {
             cmake {
-                targets 'MilkTower'
+                targets 'MilkTower', 'OpenAL'
                 arguments "-DAX_ROOT=${axRoot}", "-D_AX_ANDROID_PROJECT_DIR=${androidProject}",
                     '-DBUILD_TESTING=OFF', '-DANDROID_STL=c++_shared',
                     '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DANDROID_USE_LEGACY_TOOLCHAIN_FILE=false'
@@ -35,7 +35,7 @@ android {
         }
     }
     androidResources {
-        noCompress += ['ttf', 'otf']
+        noCompress += ['ttf', 'otf', 'ogg', 'wav']
     }
 }
 

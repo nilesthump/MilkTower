@@ -139,8 +139,19 @@ void readPackages(ClientPlan& plan, const Json& root)
         require(audio.is_object(), "audio");
         for (const auto& [id, file] : audio.items())
         {
-            require(id == "strike" || id == "cast" || id == "fall", "audio event");
-            plan.audio.emplace(id, path(file, "audio/", ".wav"));
+            constexpr std::array<std::string_view, 10> cues{"strike",
+                                                            "cast",
+                                                            "fall",
+                                                            "hit",
+                                                            "block",
+                                                            "pick",
+                                                            "deal",
+                                                            "join",
+                                                            "win",
+                                                            "lose"};
+            const bool theme = id == "map" || id == "battle" || id == "boss";
+            require(theme || std::ranges::find(cues, id) != cues.end(), "audio event");
+            plan.audio.emplace(id, path(file, "audio/", theme ? ".ogg" : ".wav"));
         }
     }
 }
@@ -161,6 +172,31 @@ bool cast(const viewmodel::Beat& beat)
     return beat.impacts.empty() || beat.impacts.front().revived;
 }
 } // namespace
+
+std::string themeFor(viewmodel::Ambience mood)
+{
+    using viewmodel::Ambience;
+    return mood == Ambience::Boss ? "boss" : (mood == Ambience::Battle ? "battle" : "map");
+}
+
+std::string impactCue(const viewmodel::Beat& beat)
+{
+    if (cast(beat))
+    {
+        return "cast";
+    }
+    if (std::ranges::any_of(beat.impacts, &viewmodel::Impact::died))
+    {
+        return "fall";
+    }
+    return std::ranges::any_of(beat.impacts,
+                               [](const auto& hit)
+                               {
+                                   return hit.loss > 0;
+                               })
+               ? "hit"
+               : "block";
+}
 
 std::string ClientPlan::translate(const std::string& value) const
 {

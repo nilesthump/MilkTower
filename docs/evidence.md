@@ -2,7 +2,14 @@
 
 本次范围包括五层远征、独立战位、房主增量同步、分支存档、客户端交互和工程检查。按编号查看[玩法与会话 001–046](adr/coverage-game.md)和[客户端与工程 047–085](adr/coverage-engineering.md)。仓库中的决策、代码实现和设备验收分别记录。
 
-## 已执行
+## 本次预览重建
+
+Linux Debug、Release 各 209 项测试全部通过，公开头独立编译通过。构建工具 16 项测试通过。
+
+- [角色牌组](../tests/application/LoadoutTest.cpp)覆盖五名角色的牌组与奖励与存档恢复，[两条路线](../tests/application/RunTest.cpp)用五套牌逐一通关。[卡面](../tests/viewmodel/CardArtTest.cpp)覆盖插图映射与详情。
+- Linux Axmol 客户端经 PulseAudio 录制双声道。在音乐静音时回采匹配发牌、选牌、出手和受击音效。两项均静音后战斗继续，恢复音乐后再次输出。五名角色、详情与转盘在 Xvfb 上实机检查。Windows 和 Android 真机听测仍待完成。
+
+## 上一版基线
 
 | 环境 | 结果 | 观察内容 |
 | --- | --- | --- |

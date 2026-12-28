@@ -702,6 +702,7 @@ TEST_F(GameScreen, GeneratedRouteOffersAnIndependentShopAndAStoryBallot)
     ASSERT_FALSE(loader.reload(root / "cards"));
     auto setup =
         std::get<application::RunSetup>(game::loadTower(root / "tower.json", *loader.current()));
+    setup.loadouts.clear();
     setup.deck.assign(5, DefinitionId{2});
     setup.energy = 5;
     Game game(setup, mNames);
@@ -717,18 +718,27 @@ TEST_F(GameScreen, GeneratedRouteOffersAnIndependentShopAndAStoryBallot)
     tap(game, Action::Route, 22);
     ASSERT_EQ(game.run().state().phase, RunPhase::Shop);
     EXPECT_FALSE(has(game, Action::ConfirmOption));
-    tap(game, Action::Choose, 2);
+    const auto& offers = game.run().findNode(22)->options;
+    const auto offer = std::ranges::find_if(offers,
+                                            [](const auto& item)
+                                            {
+                                                return item.card.has_value();
+                                            });
+    ASSERT_NE(offer, offers.end());
+    const auto price = offer->price;
+    const auto bought = *offer->card;
+    tap(game, Action::Choose, offer->id);
     EXPECT_EQ(game.run().state().gold, 20);
     tap(game, Action::ConfirmOption);
-    EXPECT_EQ(game.run().state().gold, 8);
-    EXPECT_EQ(game.run().state().deck.back().definition, DefinitionId{102});
+    EXPECT_EQ(game.run().state().gold, 20 - price);
+    EXPECT_EQ(game.run().state().deck.back().definition, bought);
     tap(game, Action::Route, 32);
     ASSERT_EQ(game.run().state().phase, RunPhase::Story);
     EXPECT_EQ(game.run().findNode(32)->options.size(), 2U);
     tap(game, Action::Choose, 2);
     tap(game, Action::ConfirmOption);
     EXPECT_EQ(game.run().state().phase, RunPhase::Map);
-    EXPECT_EQ(game.run().state().gold, 16);
+    EXPECT_EQ(game.run().state().gold, 28 - price);
     EXPECT_EQ(game.run().state().deck.back().definition, DefinitionId{103});
 }
 
@@ -739,6 +749,7 @@ TEST_F(GameScreen, PaidRefreshAndStoryContinuationUseVisibleControls)
     ASSERT_FALSE(loader.reload(root / "cards"));
     auto setup =
         std::get<application::RunSetup>(game::loadTower(root / "tower.json", *loader.current()));
+    setup.loadouts.clear();
     setup.deck.assign(5, DefinitionId{2});
     setup.energy = 5;
     Game game(setup, mNames);
@@ -750,7 +761,7 @@ TEST_F(GameScreen, PaidRefreshAndStoryContinuationUseVisibleControls)
     }
     tap(game, Action::Skip);
     tap(game, Action::Route, 22);
-    tap(game, Action::Choose, 2);
+    tap(game, Action::Choose, game.run().findNode(22)->options.at(0).id);
     ASSERT_TRUE(has(game, Action::ConfirmOption));
     tap(game, Action::Refresh);
     EXPECT_FALSE(has(game, Action::ConfirmOption));
@@ -780,6 +791,7 @@ TEST_F(GameScreen, SoloParticipantCanControlAllFiveCharactersAndVoteOnce)
     ASSERT_FALSE(loader.reload(root / "cards"));
     auto setup =
         std::get<application::RunSetup>(game::loadTower(root / "tower.json", *loader.current()));
+    setup.loadouts.clear();
     setup.deck.assign(5, DefinitionId{2});
     Game game(setup, mNames);
     for (std::size_t size = 2; size <= 5; ++size)

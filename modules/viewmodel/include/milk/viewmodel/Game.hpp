@@ -18,7 +18,7 @@ namespace milk::viewmodel
 {
 using Names = std::map<battle::DefinitionId, std::string>;
 
-// 仅决定本局展示的角色。与战斗中的 CharacterId、牌组和随机流无关。
+// 角色表位置选择外观及起始牌组。战位身份与随机流独立。
 struct Hero
 {
     const char* sprite;
@@ -166,6 +166,16 @@ struct HandCard
 
 [[nodiscard]] Button handPose(std::uint32_t id, float slot, float lift);
 
+enum class Ambience
+{
+    Map,
+    Battle,
+    Boss,
+    Reward,
+    Victory,
+    Defeat
+};
+
 struct Screen
 {
     std::vector<Item> items;
@@ -174,6 +184,9 @@ struct Screen
     std::size_t overlayStart = SIZE_MAX;
     bool battle = false;
     std::shared_ptr<const application::Portraits> portraits{};
+    Ambience ambience = Ambience::Map;
+    bool online = false;
+    bool audioPanel = false;
 };
 
 /// 逻辑线程独占会话。重绘仅发布投影，不提交命令或变更随机数。

@@ -13,6 +13,7 @@
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <variant>
@@ -20,8 +21,71 @@
 
 namespace milk::application
 {
+bool Run::validLoadouts(const RunSetup& setup)
+{
+    if (setup.loadouts.empty())
+    {
+        return true;
+    }
+    if (setup.loadouts.size() < setup.mode.avatarCount)
+    {
+        return false;
+    }
+    std::set<battle::DefinitionId> known;
+    std::set<battle::DefinitionId> eligible;
+    for (const auto& card : setup.cards)
+    {
+        known.insert(card.id);
+        if (card.kind == battle::ActionKind::Card)
+        {
+            eligible.insert(card.id);
+        }
+    }
+    const auto validDeck = [&](const auto& deck)
+    {
+        return !deck.empty() && std::ranges::all_of(deck,
+                                                    [&](auto id)
+                                                    {
+                                                        return known.contains(id);
+                                                    });
+    };
+    for (const auto& kit : setup.loadouts)
+    {
+        std::set<battle::DefinitionId> seen;
+        if (kit.name.empty() || kit.style.empty() || !validDeck(kit.deck) || kit.rewards.empty())
+        {
+            return false;
+        }
+        for (const auto id : kit.rewards)
+        {
+            if (!eligible.contains(id) || !seen.insert(id).second)
+            {
+                return false;
+            }
+        }
+    }
+    return validDeck(setup.deck);
+}
+
 namespace
 {
+std::vector<battle::DefinitionId> rewardPool(const RunSetup& setup, std::size_t seat)
+{
+    if (!setup.loadouts.empty())
+    {
+        return setup.loadouts[setup.avatars[seat]].rewards;
+    }
+    std::vector<battle::DefinitionId> pool;
+    for (const auto& card : setup.cards)
+    {
+        if (card.kind == battle::ActionKind::Card)
+        {
+            pool.push_back(card.id);
+        }
+    }
+    return pool;
+}
+
 battle::Update submitRound(battle::Battle& fight, const battle::Command& command)
 {
     auto update = fight.submit(command);
@@ -70,7 +134,9 @@ Run::Run(RunSetup setup)
         player.health = mSetup.maxHealth;
         player.gold = mSetup.mode.startingGold;
         player.choices = mSetup.entries;
-        for (const auto definition : mSetup.deck)
+        const auto& deck =
+            mSetup.loadouts.empty() ? mSetup.deck : mSetup.loadouts[mSetup.avatars[seat]].deck;
+        for (const auto definition : deck)
         {
             addCard(seat, definition);
         }
@@ -89,15 +155,19 @@ std::variant<Run, battle::Error> Run::create(RunSetup setup, GenerationReport* r
     result.failure = "开局人数、角色属性或起始牌组无效";
     // 即使每位玩家每个节点都选一张奖励，新牌实例也不能越过标识符上限。
     constexpr std::size_t kMaxCards = std::numeric_limits<std::uint32_t>::max();
+    auto maxDeck = setup.deck.size();
+    for (const auto& kit : setup.loadouts)
+    {
+        maxDeck = std::max(maxDeck, kit.deck.size());
+    }
     if (setup.maxHealth <= 0 || setup.energy <= 0 || setup.handSize <= 0 || setup.deck.empty() ||
-        !decision::prepare(setup) || setup.deck.size() > kMaxCards / setup.seats ||
-        setup.nodes.size() > kMaxCards / setup.seats - setup.deck.size() ||
-        !stage::generate(setup, result))
+        !decision::prepare(setup) || !validLoadouts(setup) || maxDeck > kMaxCards / setup.seats ||
+        setup.nodes.size() > kMaxCards / setup.seats - maxDeck || !stage::generate(setup, result))
     {
         return battle::Error::InvalidSetup;
     }
     // 每个剧情阶段至多再发一张牌，分支不能绕过全局实例编号限制。
-    auto remaining = kMaxCards / setup.seats - setup.deck.size() - setup.nodes.size();
+    auto remaining = kMaxCards / setup.seats - maxDeck - setup.nodes.size();
     for (const auto& node : setup.nodes)
     {
         if (node.branches.size() > remaining)
@@ -262,13 +332,7 @@ void Run::offerRewards(NodeId id)
     for (std::size_t seat = 0; seat < mSetup.seats; ++seat)
     {
         auto& player = mStates[seat];
-        for (const auto& card : mSetup.cards)
-        {
-            if (card.kind == battle::ActionKind::Card)
-            {
-                player.rewards.push_back(card.id);
-            }
-        }
+        player.rewards = rewardPool(mSetup, seat);
         std::ranges::sort(player.rewards);
         player.rewardState = stage::rewardSeed(node, seat);
         random::shuffle(player.rewards, player.rewardState);

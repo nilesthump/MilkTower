@@ -165,6 +165,38 @@ std::string_view get(const Records& blocks, std::uint32_t key)
     auto it = blocks.find(key);
     return it == blocks.end() ? std::string_view{} : it->second;
 }
+bool matchesLoadout(const RunSetup& setup, std::size_t seat, const RunState& player)
+{
+    if (setup.loadouts.empty())
+    {
+        return true;
+    }
+    // 当前规则只允许追加永久牌。奖励和商店购入的牌可以跨流派，不得替换初始实例。
+    const auto& kit = setup.loadouts[setup.avatars[seat]];
+    if (player.deck.size() < kit.deck.size())
+    {
+        return false;
+    }
+    for (std::size_t i = 0; i < kit.deck.size(); ++i)
+    {
+        const auto& card = player.deck[i];
+        if (card.definition != kit.deck[i] ||
+            static_cast<std::size_t>(card.id) != i * setup.seats + seat + 1)
+        {
+            return false;
+        }
+    }
+    std::set<battle::DefinitionId> seen;
+    for (const auto id : player.rewards)
+    {
+        if (!seen.insert(id).second || std::ranges::find(kit.rewards, id) == kit.rewards.end())
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool validPlayers(const Run& run, const RunSetup& setup)
 {
     std::set<battle::CardId> ids;
@@ -515,6 +547,10 @@ std::optional<Run> RunArchive::restore(RunSetup rules, const Records& records)
     }
     rules.seats = gen.startingCharacters;
     rules.seed = gen.seed;
+    if (!Run::validLoadouts(rules))
+    {
+        return {};
+    }
     Run run(std::move(rules));
     auto& setup = run.mSetup;
     run.mGeneration = gen;
@@ -528,7 +564,8 @@ std::optional<Run> RunArchive::restore(RunSetup rules, const Records& records)
     }
     for (std::size_t i = 0; i < setup.seats; ++i)
     {
-        if (!unpack(get(records, kSeats + i), run.mStates[i]))
+        if (!unpack(get(records, kSeats + i), run.mStates[i]) ||
+            !matchesLoadout(setup, i, run.mStates[i]))
         {
             return {};
         }

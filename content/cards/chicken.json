@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "cards": [
+    {
+      "id": 431,
+      "name": "振翅",
+      "cost": 0,
+      "exhaust": true,
+      "steps": [
+        { "type": "shield", "count": 1 },
+        { "type": "attack", "amount": 5, "target": "allEnemies" }
+      ]
+    },
+    {
+      "id": 432,
+      "name": "火羽",
+      "cost": 1,
+      "steps": [
+        { "type": "attack", "amount": 5, "hits": 2, "target": "allEnemies", "id": "plume" },
+        { "type": "killReward", "from": "plume", "amount": 1 }
+      ]
+    },
+    {
+      "id": 433,
+      "name": "啄击",
+      "cost": 1,
+      "priority": -1,
+      "targetLoss": "retarget",
+      "steps": [
+        { "type": "attack", "amount": 4, "hits": 3, "id": "peck" },
+        { "type": "attack", "amount": 10, "target": "randomEnemy", "when": { "type": "killed", "from": "peck" } }
+      ]
+    },
+    {
+      "id": 434,
+      "name": "破晓",
+      "cost": 1,
+      "steps": [
+        { "type": "attack", "amount": 10, "target": "allEnemies", "id": "dawn" },
+        { "type": "drain", "from": "dawn" },
+        { "type": "draw", "count": 1, "when": { "type": "killed", "from": "dawn" } }
+      ]
+    },
+    {
+      "id": 435,
+      "name": "烈阳",
+      "cost": 2,
+      "steps": [
+        { "type": "attack", "amount": 16, "target": "allEnemies", "id": "sun" },
+        { "type": "attack", "amount": 8, "target": "randomEnemy", "when": { "type": "damaged", "from": "sun" } }
+      ]
+    }
+  ]
+}

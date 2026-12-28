@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Puppet.hpp"
+#include "SoundStage.hpp"
 #include "milk/presentation/ClientPlan.hpp"
 #include "milk/viewmodel/Game.hpp"
 
@@ -13,6 +14,10 @@ namespace milk::presentation
 class CombatMotion
 {
 public:
+    explicit CombatMotion(SoundStage& sound)
+        : mSound(sound)
+    {
+    }
     void reset();
     void track(const viewmodel::Item& item, ax::Node* node);
     void start(ax::Node& layer, std::vector<viewmodel::Beat> beats, const ClientPlan& plan);
@@ -42,6 +47,7 @@ private:
         float hit;
         int strike;
         bool applied = false;
+        bool launched = false;
     };
 
     struct Popup
@@ -61,8 +67,7 @@ private:
     std::vector<Popup> mNumbers;
     ax::DrawNode* mInk = nullptr;
     std::string mFont;
-    std::map<std::string, std::string> mAudio;
-    std::vector<int> mSounds;
+    SoundStage& mSound;
     float mFallTime = .75f;
     float mClock = 0;
     float mTime = 0;

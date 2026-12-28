@@ -188,20 +188,31 @@ void drawVotes(Screen& s, const Run& run, std::size_t focus, const std::string& 
     text(s, {828, 609, 432, 89}, notice.empty() ? hint : notice, 23, kGold);
 }
 
-void chooseAvatar(Screen& s, std::size_t focus, std::size_t count)
+void chooseAvatar(Screen& s, std::size_t focus, const application::RunSetup& setup)
 {
     box(s, {0, 595, 1280, 125}, kInk, 222);
     box(s, {0, 595, 1280, 3}, kBorder);
-    text(s, {14, 615, 226, 42}, "选择角色", 27, kMint);
-    text(s, {14, 658, 226, 32}, "再点击金色地点", 20, kGold);
-    for (std::size_t i = 0; i < std::min(count, kHeroes.size()); ++i)
+    const auto& sets = setup.loadouts;
+    const auto title = sets.empty() ? "选择角色" : sets[focus].name;
+    text(s, {14, 615, 216, 42}, title, 27, kDeckTints[focus]);
+    text(s, {14, 658, 216, 32}, "点击金色地点出发", 20, kGold);
+    for (std::size_t i = 0; i < std::min(setup.mode.avatarCount, kHeroes.size()); ++i)
     {
         const int x = 245 + static_cast<int>(i) * 203;
         const Rect tile{x, 611, 189, 92};
         const bool selected = focus == i;
-        panel(s, tile, selected ? 0x214559 : kBlue, selected ? kMint : kBorder);
+        const auto accent = kDeckTints[i];
+        panel(s, tile, selected ? 0x283751 : kBlue, selected ? accent : kBorder);
         sprite(s, {x + 10, 617, 80, 80}, kHeroes[i].sprite);
-        text(s, {x + 88, 613, 91, 88}, kHeroes[i].name, 25, selected ? kMint : kWhite);
+        text(s, {x + 84, 616, 99, sets.empty() ? 82 : 44}, kHeroes[i].name, 24, kWhite);
+        if (!sets.empty())
+        {
+            text(s, {x + 83, 660, 100, 31}, sets[i].style, 18, accent);
+        }
+        if (selected)
+        {
+            box(s, {x + 12, tile.y, tile.w - 24, 5}, accent);
+        }
         s.buttons.push_back({tile, Action::ChooseHero, static_cast<std::uint32_t>(i)});
     }
 }
@@ -283,7 +294,7 @@ void Game::drawMap(Screen& s) const
     }
     else if (run.path.empty())
     {
-        chooseAvatar(s, mHeroIndex, mode.avatarCount);
+        chooseAvatar(s, mHeroIndex, mSetup);
     }
     else
     {

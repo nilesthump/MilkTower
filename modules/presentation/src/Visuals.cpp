@@ -230,7 +230,8 @@ ax::Node* Visuals::draw(ax::Node& scene, const Item& item, int height) const
         scene.addChild(node);
         return node;
     }
-    if (item.value == "arena" || item.value == "tower")
+    // 可选插图缺失时保留底层的通用效果图标。
+    if (item.value == "arena" || item.value == "tower" || item.value.starts_with("card."))
     {
         return nullptr;
     }

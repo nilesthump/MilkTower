@@ -163,14 +163,48 @@ void Game::inspectCard(Screen& s, battle::DefinitionId id) const
 {
     const auto& def = card(id);
     const auto page = mOverlay.top().page;
+    const auto accent = kDeckTints[mHeroIndex];
     text(s,
          {150, 65, 980, 65},
          mNames.at(def.id) + "    ·    " + to_string(def.cost) + " 费",
          34,
-         kGold);
-    text(s, {70, 133, 1140, 398}, detail(def, page * 10, 10), 25);
-    pages(s, page, (def.steps.size() + 1) / 2, 290);
-    text(s, {70, 529, 1140, 50}, "消耗的牌将在本场战斗中移出循环", 21, kLilac);
+         accent);
+    panel(s, {105, 153, 500, 260}, kInk, accent);
+    illustration(s, {115, 163, 480, 240}, def);
+    const auto policy = def.targetLoss == battle::TargetLoss::Retarget ? "目标失效时改选存活目标"
+                        : def.targetLoss == battle::TargetLoss::Consume
+                            ? "目标失效时不返还"
+                            : "目标失效且未生效时返还牌与费用";
+    if (targeted(def))
+    {
+        text(s, {103, 421, 504, 42}, policy, 21, kLilac);
+    }
+    text(s, {103, 470, 504, 38}, "行动优先级  " + to_string(def.priority), 20, kGold);
+    // 从卡头推导时序，跨页也保留首个延迟步骤后的结算状态。
+    bool deferred = false;
+    const auto first = page * kPageSize;
+    const auto end = std::min(first + kPageSize, def.steps.size());
+    const int top = 330 - static_cast<int>(end - first) * 36;
+    for (std::size_t i = 0; i < end; ++i)
+    {
+        deferred |= std::holds_alternative<battle::Attack>(def.steps[i]) ||
+                    (!def.rules.empty() && def.rules[i].timing == battle::StepTiming::Delayed);
+        if (i < first)
+        {
+            continue;
+        }
+        const int y = top + static_cast<int>(i - first) * 72;
+        box(s, {633, y, 540, 64}, kBlue);
+        const auto tint = deferred ? kGold : kMint;
+        box(s, {633, y, 4, 64}, tint);
+        text(s, {641, y, 98, 64}, to_string(i + 1) + (deferred ? "  结算" : "  即时"), 19, tint);
+        text(s, {747, y, 410, 64}, stepText(def, i, true), 23);
+    }
+    pages(s, page, def.steps.size(), 290);
+    if (def.exhaust || def.kind != battle::ActionKind::Card)
+    {
+        text(s, {70, 529, 1140, 50}, "消耗的牌将在本场战斗中移出循环", 21, kRose);
+    }
 }
 
 void Game::drawPile(Screen& s) const
@@ -215,6 +249,7 @@ void Game::drawOverlay(Screen& s) const
     }
     if (mOverlay == Action::Restart || mOverlay == Action::Leave)
     {
+        s.audioPanel = true;
         confirmExit(s, online(), canRehost());
         return;
     }
@@ -306,6 +341,7 @@ Screen Game::buildScreen(bool playback) const
     }
     const auto& state = localState();
 
+    s.online = online();
     s.battle = state.phase == RunPhase::Battle;
     box(s, {0, 0, 1280, 720}, kInk);
     sprite(s, {0, 0, 1280, 720}, s.battle ? "arena" : "tower");
@@ -319,6 +355,9 @@ Screen Game::buildScreen(bool playback) const
             drawMap(s);
             break;
         case RunPhase::Battle:
+            s.ambience = mRun.findNode(state.path.back())->kind == application::NodeKind::Boss
+                             ? Ambience::Boss
+                             : Ambience::Battle;
             drawBattle(s, playback);
             break;
         case RunPhase::Shop:
@@ -326,10 +365,12 @@ Screen Game::buildScreen(bool playback) const
             drawOptions(s);
             break;
         case RunPhase::Reward:
+            s.ambience = Ambience::Reward;
             drawReward(s);
             break;
         case RunPhase::Victory:
         case RunPhase::Defeat:
+            s.ambience = state.phase == RunPhase::Victory ? Ambience::Victory : Ambience::Defeat;
             drawSummary(s, state, mAvatars, online());
             break;
     }

@@ -234,6 +234,15 @@ TEST_F(Expedition, ShippedTowerReachesVictoryWithTwoIndependentDurableCopies)
     ASSERT_NO_FATAL_FAILURE(start(host, guest));
     SCOPED_TRACE(host.run().generation().seed);
     ASSERT_NO_FATAL_FAILURE(settle(host, guest));
+    ASSERT_EQ(host.run().avatars().size(), 2U);
+    ASSERT_EQ(mSetup.loadouts.size(), 5U);
+    for (std::size_t seat = 0; seat < 2; ++seat)
+    {
+        const auto& deck = host.run().state(seat).deck;
+        EXPECT_EQ(deck, guest.run().state(seat).deck);
+        const auto& kit = mSetup.loadouts.at(host.run().avatars()[seat]);
+        EXPECT_TRUE(std::ranges::equal(deck, kit.deck, {}, &battle::BattleCard::definition));
+    }
     // 保留第二条主路。第四层由模板随机分配战斗或营地。
     std::size_t floor = 0;
     for (const auto node : {12U, 22U, 32U, 42U, 51U})

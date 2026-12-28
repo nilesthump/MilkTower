@@ -10,6 +10,9 @@
 #include "milk/viewmodel/Client.hpp"
 
 #include "axmol.h"
+#if defined(MILK_PLAY_AUDIO)
+#include "audio/AudioEngine.h"
+#endif
 
 #include <chrono>
 #include <cstdint>
@@ -112,12 +115,18 @@ public:
         {
             client->suspend();
         }
+#if defined(MILK_PLAY_AUDIO)
+        ax::AudioEngine::pauseAll();
+#endif
         ax::Director::getInstance()->stopAnimation();
     }
 
     void applicationWillEnterForeground() override
     {
         ax::Director::getInstance()->startAnimation();
+#if defined(MILK_PLAY_AUDIO)
+        ax::AudioEngine::resumeAll();
+#endif
     }
 
 private:

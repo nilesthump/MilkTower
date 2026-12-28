@@ -28,6 +28,7 @@ public final class TowerActivity extends AxmolActivity {
             finish();
         }
         System.loadLibrary("c++_shared");
+        System.loadLibrary("openal");
         super.onLoadNativeLibraries();
     }
 

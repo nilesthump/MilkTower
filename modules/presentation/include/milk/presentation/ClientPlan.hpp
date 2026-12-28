@@ -87,6 +87,9 @@ struct ClientPlan
 [[nodiscard]] std::variant<ClientPlan, std::string> parseClientPlan(std::string_view json,
                                                                     std::string_view platform);
 
+[[nodiscard]] std::string themeFor(viewmodel::Ambience mood);
+[[nodiscard]] std::string impactCue(const viewmodel::Beat& beat);
+
 struct Point
 {
     float x;

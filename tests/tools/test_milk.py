@@ -68,6 +68,14 @@ class BuildPlan(WorkTree):
         with self.assertRaises(ValueError):
             check_number(self.root, 9, "v2026.12.0", "new")
 
+    @patch.dict("os.environ", {"GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "push"})
+    def test_one_commit_preview_rebuild_preserves_both_numbers(self):
+        with patch("build.git", side_effect=["false", "v2026.12.0+1701"]):
+            self.assertEqual(preview_version(self.root, 1), ("v2026.12.0", 1701))
+        with patch("build.git", side_effect=["false", "v2026.12.0+0"]), self.assertRaises(ValueError):
+            preview_version(self.root, 1)
+
+    @patch.dict("os.environ", {"GITHUB_EVENT_NAME": "pull_request"})
     def test_ci_identity_tracks_first_parent_and_attempt(self):
         # 2025-12-31 16:00 UTC 在上海已进入下个月。
         with patch("build.git", side_effect=["false", "1767196800", "v2026.01.0", "42"]):

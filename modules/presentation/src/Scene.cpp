@@ -1,6 +1,7 @@
 #include "milk/presentation/Scene.hpp"
 
 #include "CombatMotion.hpp"
+#include "SoundStage.hpp"
 #include "Visuals.hpp"
 #include "milk/presentation/ClientPlan.hpp"
 #include "milk/viewmodel/Client.hpp"
@@ -166,7 +167,7 @@ public:
             return;
         }
         mDragging = true;
-        const float offset = -delta.x / (160.f * scale);
+        const float offset = -delta.x / (185.f * scale);
         const int steps = static_cast<int>(std::round(offset));
         if (mSteps != steps)
         {
@@ -181,7 +182,7 @@ public:
         }
     }
 
-    void end(ax::Touch& touch, Client& game, Point p, bool cancelled)
+    void end(ax::Touch& touch, Client& game, Point p, bool cancelled, SoundStage& sound)
     {
         const bool drag = mDragging;
         mDragging = false;
@@ -212,6 +213,7 @@ public:
         if (hit)
         {
             const auto r = viewmodel::handPose(hit->id, hit->targetSlot, hit->targetLift).rect;
+            sound.play("deal", .69f);
             game.tap(r.x + r.w / 2, r.y + r.h / 2);
             return;
         }
@@ -223,6 +225,14 @@ public:
                 game.back();
                 return;
             }
+        }
+        if (std::ranges::any_of(game.screen().buttons,
+                                [&](const auto& b)
+                                {
+                                    return b.contains(x, y);
+                                }))
+        {
+            sound.play("pick", .42f);
         }
         game.tap(x, y);
     }
@@ -306,6 +316,7 @@ public:
                 finish(false);
             }
         }
+        mSound.update(dt);
         mArt->collect();
     }
 
@@ -352,7 +363,18 @@ public:
         move(touch);
         const auto& screen = mClient->screen();
         const auto mapped = mapTap(mViewport, screen, displayPoint(touch));
-        mWheel.end(touch, *mClient, mapped.value_or(Point{}), cancelled || mLoading || !mapped);
+        const bool adjust = !cancelled && !mLoading && mapped && screen.audioPanel &&
+                            touch.getLocation().distance(touch.getStartLocation()) < 24 &&
+                            mSound.adjust(static_cast<int>(mapped->x), static_cast<int>(mapped->y));
+        mWheel.end(touch,
+                   *mClient,
+                   mapped.value_or(Point{}),
+                   cancelled || mLoading || !mapped || adjust,
+                   mSound);
+        if (adjust)
+        {
+            paintOverlay();
+        }
     }
 
     void back()
@@ -436,6 +458,7 @@ private:
     {
         if (skip)
         {
+            mSound.skip();
             mBatches.clear();
         }
         else if (!mBatches.empty())
@@ -456,6 +479,7 @@ private:
         mWorld->removeAllChildren();
         mPage->removeAllChildren();
         const auto& screen = frame();
+        mSound.show(screen);
         for (std::size_t i = 0; i < std::min(screen.items.size(), screen.overlayStart); ++i)
         {
             const auto& item = screen.items[i];
@@ -481,6 +505,15 @@ private:
         for (std::size_t i = current.overlayStart; i < current.items.size(); ++i)
         {
             mArt->draw(*mOverlay, current.items[i]);
+        }
+        if (current.audioPanel)
+        {
+            std::vector<Item> controls;
+            mSound.controls(controls);
+            for (const auto& item : controls)
+            {
+                mArt->draw(*mOverlay, item);
+            }
         }
         mBar->removeAllChildren();
         if (mMotion.playing() && !overlay(current))
@@ -548,7 +581,8 @@ private:
     ax::Node* mPeek = ax::Node::create();
     ax::Node* mSpinner = ax::Node::create();
     HandWheel mWheel;
-    CombatMotion mMotion;
+    SoundStage mSound{mArt->plan()};
+    CombatMotion mMotion{mSound};
     Viewport mViewport{};
     std::deque<Batch> mBatches;
     bool mLoading = false;

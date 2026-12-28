@@ -398,6 +398,15 @@ std::uint64_t rulesChecksum(const RunSetup& setup)
                setup.stage,
                setup.scale,
                setup.mode);
+    // 未声明角色牌组时严格保留旧规则包的字节序列。
+    if (!setup.loadouts.empty())
+    {
+        sum.fields(setup.loadouts.size());
+        for (const auto& loadout : setup.loadouts)
+        {
+            sum.fields(loadout.name, loadout.style, loadout.deck, loadout.rewards);
+        }
+    }
     return sum.value();
 }
 

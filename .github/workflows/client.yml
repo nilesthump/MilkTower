@@ -3,6 +3,7 @@ name: Client
 on:
   push:
     branches: [main]
+    paths-ignore: ['site/**', '.github/workflows/pages.yml']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -43,14 +44,14 @@ jobs:
           $archive = Get-Item build/packages/*/*/windows-release/*.zip
           Expand-Archive -LiteralPath $archive.FullName -DestinationPath build/desktop
           Copy-Item build/client/milk-build.json build/desktop/
-          foreach ($entry in 'MilkTower.exe','content/tower.json','assets/fonts/Tower.otf','axslc/color_fs') {
+          foreach ($entry in 'MilkTower.exe','OpenAL32.dll','content/tower.json','assets/fonts/Tower.otf','assets/audio/battle.ogg','assets/audio/hit.wav','assets/art/HeroCards.png','axslc/color_fs') {
             if (!(Test-Path "build/desktop/$entry")) { throw "Missing $entry" }
           }
       - name: Compile and capture Axmol frames on Linux
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ninja-build libx11-dev libxmu-dev libglu1-mesa-dev libxi-dev libfontconfig1-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxxf86vm-dev libxrandr-dev libxinerama-dev libxcursor-dev xvfb xauth libgl1-mesa-dri
+          sudo apt-get install -y --no-install-recommends ninja-build libx11-dev libxmu-dev libglu1-mesa-dev libxi-dev libfontconfig1-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxxf86vm-dev libxrandr-dev libxinerama-dev libxcursor-dev libpulse-dev libasound2-dev xvfb xauth libgl1-mesa-dri
           curl -fsSL --retry 3 https://github.com/axmolengine/axslcc/releases/download/v1.14.0/axslcc-1.14.0-linux.tar.gz -o build/tools.tar.gz
           echo 'c8a9113f942f3025aaa5dfd46440b3256915a5b5a02fade6b2884bb4be69d7a2  build/tools.tar.gz' | sha256sum -c -
           mkdir -p build/axmol/tools/external/axslcc
@@ -60,6 +61,7 @@ jobs:
           export MILK_SCREENSHOTS="$PWD/build/screens"
           mkdir -p "$MILK_SCREENSHOTS"
           export LIBGL_ALWAYS_SOFTWARE=1
+          export ALSOFT_DRIVERS=null
           timeout 60s xvfb-run -a -s "-screen 0 1600x900x24" build/client/bin/MilkTower/MilkTower
           test -s build/screens/Map.png
           test -s build/screens/Battle.png

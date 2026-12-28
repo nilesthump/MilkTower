@@ -3,6 +3,7 @@ name: Android
 on:
   push:
     branches: [main]
+    paths-ignore: ['site/**', '.github/workflows/pages.yml']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -50,7 +51,10 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
           unzip -Z1 "$apk" > build/files.txt
           grep -Fx 'lib/arm64-v8a/libc++_shared.so' build/files.txt
+          grep -Fx 'lib/arm64-v8a/libopenal.so' build/files.txt
           grep -Fx 'assets/fonts/Tower.otf' build/files.txt
+          grep -Fx 'assets/art/HeroCards.png' build/files.txt
+          for file in assets/audio/*; do unzip -p "$apk" "$file" | cmp - "$file"; done
           grep -m1 '^assets/axslc/.' build/files.txt
           grep -m1 '^assets/licenses/.' build/files.txt
           find content -name '*.json' -print | while read -r json; do

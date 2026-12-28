@@ -24,6 +24,8 @@ python tools/milk.py build android --config debug
 
 ### 版本和本地归档
 
+仅在 Owner 明确要求沿用预览编号、向 main 推送重建时，提交末尾可单独写一行 `Rebuild-Preview: v2026.12.0+1701`。双端 CI 读取同一版本与构建号，使用提交哈希区分产物。此例外不适用于正式发布或覆盖本地归档。
+
 `python tools/milk.py version` 依据上海时区和**本地已知标签**给出当月下一修订建议，可用 `--month YYYY.MM` 指定月份。每月从 0 开始。浅克隆、缺少历史标签或只保留部分产物时，需先核对完整发布记录和既有构建号。以下参数只示范相同源提交的双端编号，不代表已经发布。
 
 ```sh

@@ -18,6 +18,7 @@
     "nlohmann/": "nlohmann/json",
     "axmol.h": "Axmol",
     "audio/": "Axmol",
+    "platform/FileUtils.h": "Axmol",
     "base/": "Axmol",
     "math/": "Axmol",
     "2d/": "Axmol"

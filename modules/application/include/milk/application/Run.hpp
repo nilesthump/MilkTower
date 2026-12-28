@@ -198,6 +198,15 @@ struct Node
     std::uint32_t storyStep = 0;
 };
 
+/// 按角色编号选择。起始牌允许重复，普通战斗的奖励候选为互异的卡牌定义。
+struct Loadout
+{
+    std::string name;
+    std::string style;
+    std::vector<battle::DefinitionId> deck;
+    std::vector<battle::DefinitionId> rewards;
+};
+
 struct RunSetup
 {
     std::vector<battle::CardDefinition> cards;
@@ -214,6 +223,8 @@ struct RunSetup
     Mode mode{};
     std::vector<std::size_t> controllers{};
     std::vector<std::size_t> avatars{};
+    /// 为空时沿用旧地图的通用起始牌组和全目录奖励池。
+    std::vector<Loadout> loadouts{};
 };
 
 enum class RunPhase
@@ -299,6 +310,7 @@ public:
 
 private:
     friend struct RunArchive;
+    [[nodiscard]] static bool validLoadouts(const RunSetup& setup);
     explicit Run(RunSetup setup);
     [[nodiscard]] std::variant<battle::Battle, battle::Error> makeBattle(const Node& node) const;
     void returnToMap(const Node& node);
