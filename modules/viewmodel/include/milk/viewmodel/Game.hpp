@@ -187,6 +187,7 @@ struct Screen
     Ambience ambience = Ambience::Map;
     bool online = false;
     bool audioPanel = false;
+    bool startMap = false;
 };
 
 /// 逻辑线程独占会话。重绘仅发布投影，不提交命令或变更随机数。

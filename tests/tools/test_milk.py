@@ -46,6 +46,10 @@ class BuildPlan(WorkTree):
         self.assertIn("all_verify_interface_header_sets", steps[-2])
         self.assertEqual(len(self.commands("headless", "--configure-only")), 1)
         self.assertIn("MilkTower", self.commands("windows")[-1])
+        configure = self.commands("windows", "--version", "v2026.12.0", "--number", "1701")[0]
+        self.assertIn("-DMILK_APP_VERSION=v2026.12.0", configure)
+        self.assertIn("-DMILK_BUILD_NUMBER=1701", configure)
+        self.assertIn("-UMILK_APP_VERSION", self.commands("windows")[0])
         android, = self.commands("android", "--version", "v2026.12.0", "--number", "30")
         self.assertIn("-PmilkVersion=v2026.12.0", android)
         self.assertIn("-PmilkBuildNumber=30", android)

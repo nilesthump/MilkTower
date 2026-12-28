@@ -21,6 +21,10 @@ android {
         externalNativeBuild {
             cmake {
                 targets 'MilkTower', 'OpenAL'
+                if (providers.gradleProperty('milkVersion').isPresent()) {
+                    arguments "-DMILK_APP_VERSION=${providers.gradleProperty('milkVersion').get()}",
+                        "-DMILK_BUILD_NUMBER=${providers.gradleProperty('milkBuildNumber').get()}"
+                }
                 arguments "-DAX_ROOT=${axRoot}", "-D_AX_ANDROID_PROJECT_DIR=${androidProject}",
                     '-DBUILD_TESTING=OFF', '-DANDROID_STL=c++_shared',
                     '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DANDROID_USE_LEGACY_TOOLCHAIN_FILE=false'

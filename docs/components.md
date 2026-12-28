@@ -21,10 +21,10 @@ MilkPorts 隔离连接、操作意图与存储。MilkNetwork 的独立线程负�
 | MilkPersistence | 存档组装、SQLite 事务、迁移及副本保存 | 接收不可变快照，按检查点身份回报结果 |
 | MilkSaveSchema | 存档 Protobuf 定义及生成物 | 限持久化适配器内使用。通过应用端口传递副本载荷，网络层不解析存档字段 |
 | MilkViewModel | 投影、选择与焦点等交互状态、输入许可 | 纯 C++20。可引用公开值类型，通过应用入口请求变更 |
-| MilkClientPlan | 可独立测试的表现与资源声明 | 读取客户端 JSON 和界面投影，不依赖 Axmol |
+| MilkClientPlan | 可独立测试的表现、资源声明与更新面板 | 读取客户端 JSON 和界面投影，不依赖 Axmol |
 | MilkPresentation | Axmol 场景栈、组件、输入、动画、资源与上传 | 只经 ViewModel 访问游戏，不调用战斗或数据库 |
 | MilkTowerSetup | 地图及规则包装配 | 向客户端和测试提供相同的内容装配入口 |
-| MilkTower | 双端平台入口和 Bootstrap | 构造具体服务、装配依赖，退出时按依赖关系释放 |
+| MilkTower | 双端平台入口、更新清单读取和 Bootstrap | 构造具体服务、装配依赖，退出时按依赖关系释放 |
 | MilkHeadless | 无图形驱动、场景复现与测试装配 | 无 Axmol。最小运行仅需领域和规则输入，按测试需要接入其他模块 |
 
 **依赖倒置示例**。逻辑线程要求保存时，MilkApplication 持有 MilkPorts 中的存档接口。启动入口将实现该接口的 MilkPersistence 实例注入。调用流从应用到存储，编译时依赖从两侧指向端口。测试可以替换为故意失败的存储实现，观察节点是否被错误放行。

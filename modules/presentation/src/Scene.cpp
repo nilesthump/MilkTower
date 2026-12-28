@@ -279,9 +279,10 @@ class Table
     };
 
 public:
-    Table(ax::Scene& scene, std::shared_ptr<Client> client, ClientPlan plan)
+    Table(ax::Scene& scene, std::shared_ptr<Client> client, ClientPlan plan, UpdateSource updates)
         : mClient(std::move(client)),
-          mArt(std::make_shared<Visuals>(std::move(plan)))
+          mArt(std::make_shared<Visuals>(std::move(plan))),
+          mUpdates(std::move(updates))
     {
         for (auto* node : {mWorld, mPage, mOverlay, mSystem})
         {
@@ -316,6 +317,10 @@ public:
             {
                 finish(false);
             }
+        }
+        if (mUpdates.poll() && !mLoading && mClient->screen().startMap)
+        {
+            paintOverlay();
         }
         mSound.update(dt);
         mArt->collect();
@@ -364,9 +369,9 @@ public:
         move(touch);
         const auto& screen = mClient->screen();
         const auto mapped = mapTap(mViewport, screen, displayPoint(touch));
-        const bool adjust = !cancelled && !mLoading && mapped && screen.audioPanel &&
-                            touch.getLocation().distance(touch.getStartLocation()) < 24 &&
-                            mSound.adjust(static_cast<int>(mapped->x), static_cast<int>(mapped->y));
+        const bool click = !cancelled && !mLoading && mapped &&
+                           touch.getLocation().distance(touch.getStartLocation()) < 24;
+        const bool adjust = click && localControl(screen, *mapped);
         mWheel.end(touch,
                    *mClient,
                    mapped.value_or(Point{}),
@@ -386,6 +391,11 @@ public:
         }
         else if (!mLoading && !mWheel.busy())
         {
+            if (mUpdates.close())
+            {
+                paintOverlay();
+                return;
+            }
             if (mMotion.playing() && !overlay(mClient->screen()))
             {
                 finish(true);
@@ -408,6 +418,27 @@ public:
     }
 
 private:
+    bool localControl(const Screen& screen, Point point)
+    {
+        const auto x = static_cast<int>(point.x);
+        const auto y = static_cast<int>(point.y);
+        if (screen.audioPanel)
+        {
+            return mSound.adjust(x, y);
+        }
+        if (!screen.startMap || overlay(screen))
+        {
+            return false;
+        }
+        const auto action = mUpdates.tap(x, y);
+        if (action == UpdateAction::Download && !ax::Application::getInstance()->openURL(
+                                                    "https://nilesthump.github.io/MilkTower/#play"))
+        {
+            mUpdates.downloadFailed();
+        }
+        return action != UpdateAction::Pass;
+    }
+
     void resize()
     {
         mViewport = viewport(mArt->plan().layout);
@@ -518,6 +549,19 @@ private:
             }
         }
         mBar->removeAllChildren();
+        if (current.startMap && !overlay(current))
+        {
+            std::vector<Item> items;
+            mUpdates.draw(items);
+            for (const auto& item : items)
+            {
+                mArt->draw(*mBar, item);
+            }
+        }
+        else
+        {
+            (void)mUpdates.close();
+        }
         if (mMotion.playing() && !overlay(current))
         {
             for (const auto& control : mArt->plan().toolbar)
@@ -582,6 +626,7 @@ private:
     ax::Node* mBar = ax::Node::create();
     ax::Node* mPeek = ax::Node::create();
     ax::Node* mSpinner = ax::Node::create();
+    UpdatePanel mUpdates;
     HandWheel mWheel;
     SoundStage mSound{mArt->plan()};
     CombatMotion mMotion{mSound};
@@ -681,7 +726,7 @@ void capture(ax::Scene* scene,
 #endif
 } // namespace
 
-ax::Scene* makeScene(std::shared_ptr<Client> game, std::string diagnostic)
+ax::Scene* makeScene(std::shared_ptr<Client> game, std::string diagnostic, UpdateSource updates)
 {
     auto* scene = ax::Scene::create();
     auto* files = ax::FileUtils::getInstance();
@@ -717,7 +762,10 @@ ax::Scene* makeScene(std::shared_ptr<Client> game, std::string diagnostic)
         }
         return scene;
     }
-    auto table = std::make_shared<Table>(*scene, game, std::get<ClientPlan>(std::move(config)));
+    auto table = std::make_shared<Table>(*scene,
+                                         game,
+                                         std::get<ClientPlan>(std::move(config)),
+                                         std::move(updates));
     bindInputs(scene, table);
 #if defined(__linux__) && !defined(__ANDROID__)
     if (const char* dir = std::getenv("MILK_SCREENSHOTS"))

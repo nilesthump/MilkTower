@@ -4,6 +4,8 @@
   "public": "include/milk/{module}/",
   "private": "src/",
   "librariesByTarget": {
+    "winhttp": "WinHTTP",
+    "curl": "curl",
     "MilkAsio": "Asio",
     "MilkSqlite": "SQLite",
     "nlohmann_json::nlohmann_json": "nlohmann/json",
@@ -17,6 +19,9 @@
     "pb_decode.h": "Protobuf",
     "nlohmann/": "nlohmann/json",
     "axmol.h": "Axmol",
+    "platform/android/jni/JniHelper.h": "Axmol",
+    "winhttp.h": "WinHTTP",
+    "curl/curl.h": "curl",
     "audio/": "Axmol",
     "platform/FileUtils.h": "Axmol",
     "base/": "Axmol",
@@ -73,7 +78,9 @@
       "module": "presentation",
       "sources": [
         "modules/presentation/include/milk/presentation/ClientPlan.hpp",
-        "modules/presentation/src/ClientPlan.cpp"
+        "modules/presentation/src/ClientPlan.cpp",
+        "modules/presentation/include/milk/presentation/UpdatePanel.hpp",
+        "modules/presentation/src/UpdatePanel.cpp"
       ],
       "allow": ["MilkViewModel"],
       "libraries": ["nlohmann/json"]
@@ -129,9 +136,9 @@
     "MilkTower": {
       "layer": "bootstrap",
       "module": "game",
-      "sources": ["apps/game/Main.cpp", "apps/game/CompatibilityArt.cpp", "apps/game/CompatibilityArt.hpp"],
+      "sources": ["apps/game/Main.cpp", "apps/game/CompatibilityArt.cpp", "apps/game/CompatibilityArt.hpp", "apps/game/UpdateTransport.cpp", "apps/game/UpdateTransport.hpp"],
       "allow": ["MilkTowerSetup", "MilkCore", "MilkPorts", "MilkApplication", "MilkViewModel", "MilkPresentation", "MilkNetwork", "MilkPersistence", "MilkContent"],
-      "libraries": ["Axmol"]
+      "libraries": ["Axmol", "WinHTTP", "curl"]
     },
     "MilkHeadless": {
       "layer": "bootstrap",

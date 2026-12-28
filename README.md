@@ -16,6 +16,8 @@
 | [Android arm64](https://github.com/nilesthump/MilkTower/actions/workflows/android.yml) | 解压 `MilkTower-Android-arm64`，安装其中的调试 APK，横屏游玩。最低 Android 8.0 |
 | [Windows 文字战斗](https://github.com/nilesthump/MilkTower/actions/workflows/headless.yml) | 解压 `MilkTower-Windows-Console`，双击 `Play.cmd`。仅用于单场规则实验 |
 
+带版本号的试玩包启动时会在后台检查更新。首层地图的「检查更新」可以手动重试，有新版时按钮会变为「发现新版本」。点「打开下载页」才会访问[官网下载区](https://nilesthump.github.io/MilkTower/#play)，不会自行安装或删除任何文件。断网可照常开始游戏。同版本、同构建号视为同一版。
+
 在首层地图底部点选角色，默认选中奶蛙。用左侧的队伍按钮切换一至五人。进入首个地点后锁定阵容。单机控制全队，联机按战位分配。点击头像切换自己控制的角色，每个角色有独立的生命、金币、牌组与费用。
 
 五套牌的侧重点依次为奶蛙连击回能、奶蛋护盾转攻、奶鼠抽牌追击、奶鸡群攻收割、奶狗护队吸血。每套以 10 张牌开局，共有 34 张不同的牌。地图、战斗、首领各有一首循环配乐，在重新开始或离开确认框可以分别调节音乐和音效。

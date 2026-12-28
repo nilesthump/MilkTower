@@ -8,6 +8,9 @@ import dev.axmol.lib.AxmolActivity;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,6 +18,8 @@ import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
+
+import javax.net.ssl.HttpsURLConnection;
 
 public final class TowerActivity extends AxmolActivity {
     @Override
@@ -30,6 +35,42 @@ public final class TowerActivity extends AxmolActivity {
         System.loadLibrary("c++_shared");
         System.loadLibrary("openal");
         super.onLoadNativeLibraries();
+    }
+
+    // 仅由后台 JNI 线程调用，使用系统证书和主机名校验，不持有 Activity。
+    private static String fetchUpdate(String address, int limit) {
+        HttpsURLConnection connection = null;
+        try {
+            connection = (HttpsURLConnection) URI.create(address).toURL().openConnection();
+            connection.setConnectTimeout(3000);
+            connection.setReadTimeout(3000);
+            connection.setInstanceFollowRedirects(false);
+            connection.setUseCaches(false);
+            connection.setRequestProperty("Accept-Encoding", "identity");
+            if (connection.getResponseCode() != HttpsURLConnection.HTTP_OK) {
+                return "";
+            }
+            try (InputStream stream = connection.getInputStream()) {
+                byte[] buffer = new byte[limit + 1];
+                int used = 0;
+                long start = System.nanoTime();
+                while (used <= limit && System.nanoTime() - start < 5_000_000_000L) {
+                    int count = stream.read(buffer, used, buffer.length - used);
+                    if (count < 0) {
+                        return StandardCharsets.UTF_8.newDecoder()
+                                .decode(ByteBuffer.wrap(buffer, 0, used)).toString();
+                    }
+                    used += count;
+                }
+            }
+        } catch (IOException | RuntimeException ignored) {
+            return "";
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+        return "";
     }
 
     private static void installRules(AssetManager assets, String source, Path destination)

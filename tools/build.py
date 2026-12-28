@@ -78,6 +78,10 @@ def build_commands(root, args, directory, engine):
     configure = ["cmake", "--preset", preset, "-B", str(directory)]
     if windows:
         configure.append(f"-DAX_ROOT={engine}")
+        if args.version:
+            configure.extend([f"-DMILK_APP_VERSION={args.version}", f"-DMILK_BUILD_NUMBER={args.number}"])
+        else:
+            configure.extend(["-UMILK_APP_VERSION", "-UMILK_BUILD_NUMBER"])
     configure.extend("-D" + arg for arg in args.define)
     steps = [(cwd, configure)]
     if args.configure_only:

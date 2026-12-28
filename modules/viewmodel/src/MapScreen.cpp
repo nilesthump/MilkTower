@@ -262,6 +262,7 @@ void Game::drawMap(Screen& s) const
     sprite(s, {48, 199, 188, 188}, kHeroes[mHeroIndex].sprite);
     if (!online() && run.path.empty())
     {
+        s.startMap = true;
         if ((mode.maxParticipants >= 2 && mode.maxCharacters >= 2) || mode.minParticipants > 1)
         {
             button(s, {42, 409, 200, 66}, "局域网联机", Action::Lan, kMint);

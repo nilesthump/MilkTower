@@ -1,6 +1,7 @@
 #include "CompatibilityArt.hpp"
 #include "Package.hpp"
 #include "TowerFile.hpp"
+#include "UpdateTransport.hpp"
 #include "milk/storage/Store.hpp"
 
 #include "milk/application/Run.hpp"
@@ -105,7 +106,12 @@ public:
             error = problem.what();
         }
         mClient = game;
-        director->runWithScene(presentation::makeScene(std::move(game), std::move(error)));
+        presentation::UpdateSource updates;
+#if defined(MILK_APP_VERSION) && defined(MILK_BUILD_NUMBER)
+        updates = {{MILK_APP_VERSION, MILK_BUILD_NUMBER}, fetchUpdate};
+#endif
+        director->runWithScene(
+            presentation::makeScene(std::move(game), std::move(error), std::move(updates)));
         return true;
     }
 

@@ -208,15 +208,19 @@ target_sources(MilkViewModel PRIVATE modules/viewmodel/src/Client.cpp
     PUBLIC FILE_SET HEADERS BASE_DIRS modules/viewmodel/include FILES modules/viewmodel/include/milk/viewmodel/Client.hpp)
 target_link_libraries(MilkViewModel PRIVATE Threads::Threads)
 
-add_library(MilkClientPlan STATIC modules/presentation/src/ClientPlan.cpp)
+add_library(MilkClientPlan STATIC
+    modules/presentation/src/ClientPlan.cpp
+    modules/presentation/src/UpdatePanel.cpp
+)
 target_sources(MilkClientPlan PUBLIC
     FILE_SET HEADERS BASE_DIRS modules/presentation/include
-    FILES modules/presentation/include/milk/presentation/ClientPlan.hpp)
-target_link_libraries(MilkClientPlan PUBLIC MilkViewModel PRIVATE nlohmann_json::nlohmann_json)
+    FILES modules/presentation/include/milk/presentation/ClientPlan.hpp
+          modules/presentation/include/milk/presentation/UpdatePanel.hpp)
+target_link_libraries(MilkClientPlan PUBLIC MilkViewModel PRIVATE nlohmann_json::nlohmann_json Threads::Threads)
 set_target_properties(MilkClientPlan PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON)
 milk_enable_warnings(MilkClientPlan)
 if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/PresentationTests.cpp")
-    add_executable(MilkPresentationTests tests/PresentationTests.cpp)
+    add_executable(MilkPresentationTests tests/PresentationTests.cpp tests/UpdateTests.cpp)
     target_link_libraries(MilkPresentationTests PRIVATE MilkClientPlan GTest::gtest_main)
     target_compile_definitions(MilkPresentationTests PRIVATE MILK_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     milk_enable_warnings(MilkPresentationTests)

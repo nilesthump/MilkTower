@@ -125,9 +125,11 @@ TEST_F(GameScreen, FiveHeroesShareTheSameRouteDeckAndOpeningBattle)
 {
     constexpr std::array kSprites{"frog", "egg", "mouse", "chicken", "dog"};
     Game baseline(mSetup, mNames);
+    EXPECT_TRUE(baseline.screen().startMap);
     const auto initial = baseline.run().state();
     tap(baseline, Action::Route, 11);
     ASSERT_NE(baseline.run().battleState(), nullptr);
+    EXPECT_FALSE(baseline.screen().startMap);
     EXPECT_TRUE(hasSprite(baseline, "frog"));
 
     for (std::uint32_t id = 0; id < kSprites.size(); ++id)
