@@ -43,8 +43,8 @@ public final class TowerActivity extends AxmolActivity {
         long start = System.nanoTime();
         try {
             connection = (HttpsURLConnection) URI.create(address).toURL().openConnection();
-            connection.setConnectTimeout(3000);
-            connection.setReadTimeout(3000);
+            connection.setConnectTimeout(10_000);
+            connection.setReadTimeout(10_000);
             connection.setInstanceFollowRedirects(false);
             connection.setUseCaches(false);
             connection.setRequestProperty("Accept", "application/json");

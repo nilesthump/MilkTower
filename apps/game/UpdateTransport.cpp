@@ -120,7 +120,7 @@ UpdateResponse fetchUpdate(const std::atomic_bool& cancelled)
                                WINHTTP_NO_PROXY_BYPASS,
                                0),
                    WinHttpCloseHandle};
-    if (!session || !WinHttpSetTimeouts(session.get(), 1500, 3000, 1500, 3000))
+    if (!session || !WinHttpSetTimeouts(session.get(), 10000, 10000, 10000, 10000))
     {
         return {};
     }
@@ -194,7 +194,6 @@ UpdateResponse fetchUpdate(const std::atomic_bool& cancelled)
                          CURLOPT_CAINFO,
                          ca && *ca ? ca : "/etc/ssl/certs/ca-certificates.crt") != CURLE_OK ||
         curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L) != CURLE_OK ||
-        curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT_MS, 3000L) != CURLE_OK ||
         curl_easy_setopt(handle, CURLOPT_TIMEOUT_MS, 10000L) != CURLE_OK ||
         curl_easy_setopt(handle, CURLOPT_NOPROGRESS, 0L) != CURLE_OK ||
         curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION, checkCancellation) != CURLE_OK ||
