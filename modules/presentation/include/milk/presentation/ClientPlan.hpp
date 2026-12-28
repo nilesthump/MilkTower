@@ -121,6 +121,11 @@ mapTap(const Viewport& viewport, const viewmodel::Screen& screen, Point display)
 [[nodiscard]] Interaction
 playbackInput(const ClientPlan& plan, const viewmodel::Screen& current, int x, int y);
 
+/// 非战斗页面与队尾目标不一致或待播批次过多时，丢弃过期演出。
+[[nodiscard]] bool discardPlayback(std::size_t pending,
+                                   viewmodel::Ambience destination,
+                                   const viewmodel::Screen& latest);
+
 /// 每个节点是一整批并击。后继依赖前一批的命中或收尾，永远不重算伤害。
 struct Stage
 {

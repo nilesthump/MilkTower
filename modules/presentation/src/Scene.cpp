@@ -275,6 +275,7 @@ class Table
     {
         Screen before;
         std::vector<viewmodel::Beat> beats;
+        viewmodel::Ambience destination;
     };
 
 public:
@@ -427,10 +428,11 @@ private:
         const bool hasBatch = !mClient->before().items.empty() && !mClient->beats().empty();
         if (hasBatch)
         {
-            mBatches.push_back({mClient->before(), mClient->beats()});
+            mBatches.push_back({mClient->before(), mClient->beats(), screen.ambience});
         }
-        // 网络订正或积压时原子切换到最新投影，不让过时动画挡住房间或玩家操作。
-        if (mBatches.size() > 4 || (!hasBatch && !screen.battle))
+        // 存档完成可能在最后一击播放期间再次发布结算页。以队尾目标判断是否真的切换页面。
+        if (!mBatches.empty() &&
+            discardPlayback(mBatches.size(), mBatches.back().destination, screen))
         {
             finish(true);
             return;

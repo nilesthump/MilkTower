@@ -339,6 +339,13 @@ Interaction playbackInput(const ClientPlan& plan, const viewmodel::Screen& curre
     return Interaction::Ignore;
 }
 
+bool discardPlayback(std::size_t pending,
+                     viewmodel::Ambience destination,
+                     const viewmodel::Screen& latest)
+{
+    return pending > 4 || (!latest.battle && destination != latest.ambience);
+}
+
 std::vector<Stage> sequence(const std::vector<viewmodel::Beat>& beats, const Timing& timing)
 {
     std::vector<Stage> nodes;

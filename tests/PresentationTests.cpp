@@ -162,6 +162,25 @@ TEST(ClientPlan, PlaybackAllowsInspectionButNeverResubmitsOldAttacks)
     EXPECT_EQ(playbackInput(plan, latest, 1264, 659), Interaction::Ignore);
 }
 
+TEST(ClientPlan, SavingTheBattleResultDoesNotInterruptTheFinalHit)
+{
+    using viewmodel::Ambience;
+    Screen latest;
+    for (const auto result : {Ambience::Reward, Ambience::Victory, Ambience::Defeat})
+    {
+        latest.ambience = result;
+        EXPECT_FALSE(discardPlayback(1, result, latest));
+        EXPECT_FALSE(discardPlayback(4, result, latest));
+        EXPECT_TRUE(discardPlayback(5, result, latest));
+        EXPECT_TRUE(discardPlayback(1, Ambience::Battle, latest));
+    }
+    latest.ambience = Ambience::Map;
+    EXPECT_TRUE(discardPlayback(1, Ambience::Victory, latest));
+    latest.battle = true;
+    latest.ambience = Ambience::Boss;
+    EXPECT_FALSE(discardPlayback(1, Ambience::Boss, latest));
+}
+
 TEST(ClientPlan, BatchStrikesRunTogetherAndDeathBlocksTheNextAction)
 {
     const auto timing = profile().timing;
