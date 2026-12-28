@@ -1,16 +1,22 @@
 # 奶塔试玩页
 
-在仓库根目录执行 `bash site/build.sh`。需要 Bash、Node.js 20 或更新版本，以及支持 libwebp、libmp3lame 的 FFmpeg。输出目录为 `build/site/`。直接打开其中的 `index.html` 可离线浏览游戏介绍、特色牌与实机视频。下载客户端需要登录 GitHub。
+在仓库根目录执行 `bash site/build.sh`。需要 Bash、Node.js 20 或更新版本，以及支持 libwebp、libmp3lame 的 FFmpeg。输出目录为 `build/site/`。直接打开其中的 `index.html` 可离线浏览游戏介绍、特色牌与实机视频。Android 按钮直接下载公开的 APK，无需登录。Windows 试玩归档仍需登录 GitHub。
 
 角色牌表直接读取 `content/tower.json`、各角色的卡牌文件和客户端的插图取样矩形。新增效果时需同步补齐网页描述，构建遇到无法描述的条件会失败。游戏内的曲目和图像仅在生成页面时转码。资源说明见[客户端素材](../assets/README.md)。
 
 ## 更新页面
 
-网页源代码在 main。预览确认后，仅将 `build/site/` 内的静态文件发布至 gh-pages 根目录，保留 `.nojekyll`。gh-pages 只用于 Pages 部署。预览包继续由原有双端构建生成，站点更新不创建标签，不改变构建号。站内临时下载入口过期后回到对应平台的工作流。
+网页源代码在 main。预览确认后，仅将 `build/site/` 内的静态文件发布至 gh-pages 根目录，保留 `.nojekyll`。gh-pages 只用于 Pages 部署。预览包继续由原有双端构建生成，站点更新不创建标签，不改变构建号。Windows 临时归档过期后，下载入口回到对应工作流。
 
 `trailer.mp4` 使用 Linux Axmol 客户端实录，含奶蛙单人、五人选角、牌组详情、奶狗和奶鸡出牌、局域网双人、奶蛋与奶蛙首领战。联机段是同一台机器上的两个独立客户端经 TCP 通信。保留房主原声，片尾为标题画面。
 
-## 刷新试玩包的下载入口
+## 发布 Android 试玩包
+
+[v2026.12.0 构建 1701](https://github.com/nilesthump/MilkTower/releases/tag/v2026.12.0) 沿用原 Android arm64 调试签名包。发布前后均核对 APK 签名和 SHA-256，校验文件与 APK 一同提供。该预发布不改动客户端版本基线。
+
+更新时将 `site/index.html` 中的 Android 按钮指向已发布 APK 的 `browser_download_url`，同步修改版本、构建号、大小及签名说明。下载地址使用公开附件的固定链接。用未登录的浏览器验证直链，下载后与该版本的 `SHA256SUMS.txt` 核对。禁用 JavaScript 或 Windows 临时归档过期时，Android 按钮仍应下载同一份 APK。
+
+## 刷新 Windows 试玩包的下载入口
 
 下载 Windows 和 Android 两个已通过的 Actions 归档，先用各自产物的 SHA-256 摘要核对 ZIP。以下命令的两个 ID 是归档的 artifact ID。过期时间取两份归档中较早的 `expires_at`，格式为 `YYYY-MM-DDTHH:MM:SSZ`。
 
@@ -19,7 +25,7 @@ python -B site/preview.py --windows "$WIN_ZIP" "$WIN_ID" --android "$APK_ZIP" "$
 bash site/build.sh
 ```
 
-脚本检查两端来自同一提交、版本和构建号后，只写入 `site/preview.json`。构建时将临时链接信息内嵌到 `catalog.js`，以支持离线打开网页。部署时不复制 `preview.json`。安装包、令牌和带签名的临时下载地址均不入库。
+脚本检查两端来自同一提交、版本和构建号后，只写入 `site/preview.json`。两份归档信息用于追溯。构建时仅将 Windows 临时链接信息内嵌到 `catalog.js`，以支持离线打开网页。部署时不复制 `preview.json`。安装包、令牌和带签名的临时下载地址均不入库。
 
 ## 客户端版本清单
 

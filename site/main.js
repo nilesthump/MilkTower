@@ -58,12 +58,9 @@ decks.forEach(({key, hero}, i) => {
 });
 select(0);
 
-// Actions expires the archives. Keep the workflow links as a fallback for later visits.
+// Only the Windows archive expires. The APK always points to its public release.
 if (Date.now() < Date.parse(preview.downloads.expiresAt)) {
-  const runs = 'https://github.com/nilesthump/MilkTower/actions/runs/';
-  for (const platform of ['windows', 'android']) {
-    const {run, artifact} = preview.downloads[platform];
-    find('#' + platform).href = runs + run + '/artifacts/' + artifact;
-  }
-  find('#source').textContent = preview.version + ' · 构建 ' + preview.buildNumber + '　登录 GitHub 下载试玩包。';
+  const {run, artifact} = preview.downloads.windows;
+  find('#windows').href = 'https://github.com/nilesthump/MilkTower/actions/runs/' + run + '/artifacts/' + artifact;
+  find('#windows-note').textContent = 'Windows ' + preview.version + ' · 构建 ' + preview.buildNumber + ' · 请登录 GitHub 下载 ZIP。';
 }

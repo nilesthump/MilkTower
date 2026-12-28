@@ -39,15 +39,13 @@ const decks = keys.map((key, i) => {
 });
 console.log('const decks = ' + JSON.stringify(decks) + ';');
 
-// Inline temporary Actions links for offline use, independently of the release feed.
+// Inline the temporary Windows Actions link for offline use, independently of the release feed.
 const preview = read('site/preview.json');
 assert.equal(preview.schemaVersion, 1);
 assert.match(preview.revision, /^[0-9a-f]{40}$/);
 assert(Number.isFinite(Date.parse(preview.downloads.expiresAt)));
-for (const platform of ['windows', 'android']) {
-  const {run, artifact} = preview.downloads[platform];
-  assert.match(run, /^[1-9][0-9]*$/);
-  assert.match(artifact, /^[1-9][0-9]*$/);
-}
-const {version, buildNumber, downloads} = preview;
+const {version, buildNumber, downloads: {expiresAt, windows}} = preview;
+assert.match(windows.run, /^[1-9][0-9]*$/);
+assert.match(windows.artifact, /^[1-9][0-9]*$/);
+const downloads = {expiresAt, windows};
 console.log('const preview = ' + JSON.stringify({version, buildNumber, downloads}) + ';');

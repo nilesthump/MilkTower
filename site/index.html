@@ -7,9 +7,9 @@
   <meta name="description" content="奶塔 MilkTower 是一款像素风合作爬塔卡牌游戏。带上奶蛙、奶蛋、奶鼠、奶鸡和奶狗，独自登塔或和朋友局域网联机。观看实机预告、查看角色牌组并下载 Windows 和 Android 试玩版。">
   <title>奶塔 MilkTower · 星露之塔</title>
   <link rel="icon" href="media/frog.webp">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?apk=1701">
   <script defer src="catalog.js"></script>
-  <script defer src="main.js"></script>
+  <script defer src="main.js?apk=1701"></script>
 </head>
 <body>
 <header>
@@ -56,11 +56,12 @@
       <p>单机可控制 1 到 5 位伙伴。局域网联机时，一人建房，其他人用同一版客户端加入。</p>
       <div class="platforms">
         <a id="windows" href="https://github.com/nilesthump/MilkTower/actions/workflows/client.yml"><strong>Windows</strong><span>x64 · 解压后运行 MilkTower.exe</span><b>↓</b></a>
-        <a id="android" href="https://github.com/nilesthump/MilkTower/actions/workflows/android.yml"><strong>Android</strong><span>8.0 及以上 · arm64 · 调试 APK</span><b>↓</b></a>
+        <a id="android" href="https://github.com/nilesthump/MilkTower/releases/download/v2026.12.0/MilkTower-v2026.12.0-b1701-android-debug.apk" type="application/vnd.android.package-archive"><strong>下载 Android APK</strong><span>Android 8.0+ · arm64 · 51.9 MiB</span><b>↓</b></a>
       </div>
-      <p id="source">请登录 GitHub，在最近一次成功构建的 Artifacts 中下载对应的试玩包。</p>
+      <p id="source">Android v2026.12.0 · 构建 1701 · 直接下载，无需登录或解压。</p>
+      <p class="notice" id="windows-note">Windows 请登录 GitHub，从最近一次成功构建中下载试玩包。</p>
       <p class="notice">在地图或战斗中打开「设置」，点「检查更新」。只有手动检查时才会联网获取版本信息。</p>
-      <p class="notice">Android 为调试包。遇到签名冲突时，请先保留旧版和存档。</p>
+      <p class="notice">Android 试玩版使用调试签名。如遇签名冲突，请保留旧版，避免卸载丢失存档。</p>
     </div>
   </section>
 </main>
