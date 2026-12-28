@@ -1,7 +1,0 @@
-def engine = System.getenv('AX_ROOT')
-if (!engine) {
-    throw new GradleException('AX_ROOT 应指向 Axmol v2.11.9 源码根目录')
-}
-gradle.ext.axEngineRoot = file(engine).canonicalPath
-gradle.ext.axRootProjectName = 'MilkTower'
-apply from: new File(gradle.ext.axEngineRoot, 'core/platform/android/dsl/axmol.settings.gradle')
