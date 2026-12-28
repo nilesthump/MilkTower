@@ -1,9 +1,11 @@
 #pragma once
 
-#include <string>
+#include "milk/presentation/UpdatePanel.hpp"
+
+#include <atomic>
 
 namespace milk::game
 {
-// 仅由更新工作线程调用。读取固定站点的小型清单，超时、重定向或其他错误均返回空串。
-[[nodiscard]] std::string fetchUpdate();
+// 更新工作线程持有取消标记直至返回。只访问固定 HTTPS 地址，取消或失败时返回空结果。
+[[nodiscard]] presentation::UpdateResponse fetchUpdate(const std::atomic_bool& cancelled);
 } // namespace milk::game

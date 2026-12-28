@@ -318,7 +318,7 @@ public:
                 finish(false);
             }
         }
-        if (mUpdates.poll() && !mLoading && mClient->screen().startMap)
+        if (!mLoading && !mWheel.busy() && mClient->screen().settingsPanel && mUpdates.poll())
         {
             paintOverlay();
         }
@@ -391,7 +391,7 @@ public:
         }
         else if (!mLoading && !mWheel.busy())
         {
-            if (mUpdates.close())
+            if (mUpdates.dismiss())
             {
                 paintOverlay();
                 return;
@@ -422,21 +422,16 @@ private:
     {
         const auto x = static_cast<int>(point.x);
         const auto y = static_cast<int>(point.y);
-        if (screen.audioPanel)
-        {
-            return mSound.adjust(x, y);
-        }
-        if (!screen.startMap || overlay(screen))
+        if (!screen.settingsPanel)
         {
             return false;
         }
         const auto action = mUpdates.tap(x, y);
-        if (action == UpdateAction::Download && !ax::Application::getInstance()->openURL(
-                                                    "https://nilesthump.github.io/MilkTower/#play"))
+        if (action == UpdateAction::Download)
         {
-            mUpdates.downloadFailed();
+            mUpdates.opened(ax::Application::getInstance()->openURL(mUpdates.releasePage()));
         }
-        return action != UpdateAction::Pass;
+        return action != UpdateAction::Pass || mSound.adjust(x, y);
     }
 
     void resize()
@@ -539,29 +534,21 @@ private:
         {
             mArt->draw(*mOverlay, current.items[i]);
         }
-        if (current.audioPanel)
+        if (current.settingsPanel)
         {
             std::vector<Item> controls;
             mSound.controls(controls);
+            mUpdates.draw(controls);
             for (const auto& item : controls)
             {
                 mArt->draw(*mOverlay, item);
             }
         }
-        mBar->removeAllChildren();
-        if (current.startMap && !overlay(current))
-        {
-            std::vector<Item> items;
-            mUpdates.draw(items);
-            for (const auto& item : items)
-            {
-                mArt->draw(*mBar, item);
-            }
-        }
         else
         {
-            (void)mUpdates.close();
+            mUpdates.leave();
         }
+        mBar->removeAllChildren();
         if (mMotion.playing() && !overlay(current))
         {
             for (const auto& control : mArt->plan().toolbar)

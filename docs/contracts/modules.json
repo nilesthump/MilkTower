@@ -137,7 +137,7 @@
       "layer": "bootstrap",
       "module": "game",
       "sources": ["apps/game/Main.cpp", "apps/game/CompatibilityArt.cpp", "apps/game/CompatibilityArt.hpp", "apps/game/UpdateTransport.cpp", "apps/game/UpdateTransport.hpp"],
-      "allow": ["MilkTowerSetup", "MilkCore", "MilkPorts", "MilkApplication", "MilkViewModel", "MilkPresentation", "MilkNetwork", "MilkPersistence", "MilkContent"],
+      "allow": ["MilkTowerSetup", "MilkCore", "MilkPorts", "MilkApplication", "MilkViewModel", "MilkPresentation", "MilkClientPlan", "MilkNetwork", "MilkPersistence", "MilkContent"],
       "libraries": ["Axmol", "WinHTTP", "curl"]
     },
     "MilkHeadless": {

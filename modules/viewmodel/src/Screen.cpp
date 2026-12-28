@@ -54,7 +54,6 @@ void drawSummary(Screen& s,
 void runHeader(Screen& s, const application::RunState& state, std::size_t avatar, bool online)
 {
     const auto exitAction = online ? Action::Leave : Action::Restart;
-    const auto* exitTitle = online ? "离开房间" : "重新开始";
     box(s, {0, 0, 1280, 720}, kInk, state.phase == RunPhase::Map ? 58 : 160);
     box(s, {0, 0, 1280, 72}, kInk, 242);
     box(s, {0, 71, 1280, 2}, kBorder);
@@ -66,7 +65,7 @@ void runHeader(Screen& s, const application::RunState& state, std::size_t avatar
          22,
          kMint);
     button(s, {900, 9, 178, 52}, "牌组 " + to_string(state.deck.size()), Action::Deck);
-    button(s, {1094, 9, 160, 52}, exitTitle, exitAction);
+    button(s, {1094, 9, 160, 52}, "设置", exitAction);
 }
 void drawControl(Screen& s, const application::Run& run)
 {
@@ -86,12 +85,13 @@ void drawControl(Screen& s, const application::Run& run)
     button(s, {510, 605, 260, 63}, "返回", Action::Close, kMint);
 }
 
-void confirmExit(Screen& s, bool online, bool rehost)
+void drawSettings(Screen& s, bool online, bool rehost)
 {
-    text(s, {100, 205, 1080, 63}, online ? "离开房间？" : "重新开始？", 43, kGold);
+    text(s, {100, 51, 1080, 63}, "设置", 43, kGold);
     text(s,
-         {100, 284, 1080, 52},
-         online ? "离开后对方可接管队伍或等待重新加入。" : "当前进度会丢失，新旅程将重新洗牌。",
+         {100, 328, 1080, 52},
+         online ? "返回单机后，对方可以接管队伍或等待你重新加入。"
+                : "重新开始会丢失当前进度，新旅程将重新洗牌。",
          24);
     button(s, {360, 406, 244, 62}, "继续游戏", Action::Close);
     button(s, {676, 406, 244, 62}, online ? "返回单机" : "重新开始", Action::NewRun, kRose);
@@ -249,8 +249,8 @@ void Game::drawOverlay(Screen& s) const
     }
     if (mOverlay == Action::Restart || mOverlay == Action::Leave)
     {
-        s.audioPanel = true;
-        confirmExit(s, online(), canRehost());
+        s.settingsPanel = true;
+        drawSettings(s, online(), canRehost());
         return;
     }
     if (mOverlay == Action::InspectPile)

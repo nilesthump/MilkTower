@@ -302,7 +302,6 @@ void battleHeader(Screen& s,
                   bool online)
 {
     const auto exitAction = online ? Action::Leave : Action::Restart;
-    const auto* exitTitle = online ? "离开房间" : "重新开始";
     panel(s, {15, 11, 456, 53}, kInk, kBorder);
     if (members > 1)
     {
@@ -327,7 +326,7 @@ void battleHeader(Screen& s,
     button(s, {767, 11, 111, 50}, "弃牌 " + to_string(hero.discard.size()), Action::Discard);
     button(s, {887, 11, 111, 50}, "消耗 " + to_string(hero.exhausted.size()), Action::Exhaust);
     button(s, {1007, 11, 119, 50}, "牌组 " + to_string(deckSize), Action::Deck);
-    button(s, {1135, 11, 130, 50}, exitTitle, exitAction);
+    button(s, {1135, 11, 130, 50}, "设置", exitAction);
 }
 
 void drawSelection(Screen& s, const CardDefinition& def, bool canUse)

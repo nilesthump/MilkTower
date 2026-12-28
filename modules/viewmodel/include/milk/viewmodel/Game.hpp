@@ -186,8 +186,7 @@ struct Screen
     std::shared_ptr<const application::Portraits> portraits{};
     Ambience ambience = Ambience::Map;
     bool online = false;
-    bool audioPanel = false;
-    bool startMap = false;
+    bool settingsPanel = false;
 };
 
 /// 逻辑线程独占会话。重绘仅发布投影，不提交命令或变更随机数。

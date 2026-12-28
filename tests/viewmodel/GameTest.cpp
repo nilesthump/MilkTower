@@ -125,11 +125,9 @@ TEST_F(GameScreen, FiveHeroesShareTheSameRouteDeckAndOpeningBattle)
 {
     constexpr std::array kSprites{"frog", "egg", "mouse", "chicken", "dog"};
     Game baseline(mSetup, mNames);
-    EXPECT_TRUE(baseline.screen().startMap);
     const auto initial = baseline.run().state();
     tap(baseline, Action::Route, 11);
     ASSERT_NE(baseline.run().battleState(), nullptr);
-    EXPECT_FALSE(baseline.screen().startMap);
     EXPECT_TRUE(hasSprite(baseline, "frog"));
 
     for (std::uint32_t id = 0; id < kSprites.size(); ++id)
@@ -154,6 +152,10 @@ TEST_F(GameScreen, FiveHeroesShareTheSameRouteDeckAndOpeningBattle)
 TEST_F(GameScreen, DeckOverlayBlocksHeroChangesAndRestartAllowsReselection)
 {
     Game game(mSetup, mNames);
+    EXPECT_FALSE(game.screen().settingsPanel);
+    tap(game, Action::Restart);
+    EXPECT_TRUE(game.screen().settingsPanel);
+    game.back();
     tap(game, Action::ChooseHero, 2);
     const auto covered = findButton(game, Action::ChooseHero, 4).rect;
     tap(game, Action::Deck);
@@ -163,6 +165,7 @@ TEST_F(GameScreen, DeckOverlayBlocksHeroChangesAndRestartAllowsReselection)
     tap(game, Action::Route, 11);
     EXPECT_TRUE(hasSprite(game, "mouse"));
     tap(game, Action::Restart);
+    EXPECT_TRUE(game.screen().settingsPanel);
     tap(game, Action::NewRun);
     tap(game, Action::ChooseHero, 4);
     tap(game, Action::Route, 11);

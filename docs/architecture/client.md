@@ -18,11 +18,11 @@
 
 ### 更新检测
 
-[平台入口](../../apps/game/Main.cpp)只在有版本与构建号时注入本机标识与[清单读取函数](../../apps/game/UpdateTransport.cpp)。Windows 使用 WinHTTP，Android 用系统 HTTPS 连接，Linux 验证客户端使用引擎自带的 curl。仅请求固定的 [update.json](https://nilesthump.github.io/MilkTower/update.json)，不附加存档、角色、设备标识或房间信息。禁止跟随重定向，读取上限 8192 字节。
+[平台入口](../../apps/game/Main.cpp)只在有版本与构建号时注入本机标识与[清单读取函数](../../apps/game/UpdateTransport.cpp)。Windows 使用 WinHTTP，Android 用系统 HTTPS 连接，Linux 验证客户端使用引擎自带的 curl。仅请求固定的 [version.json](https://nilesthump.github.io/MilkTower/version.json)，不附加存档、角色、设备标识或房间信息。禁止跟随重定向，超时 10 秒，读取上限 4096 字节。
 
-[更新面板](../../modules/presentation/src/UpdatePanel.cpp)启动一次后台检查，工作线程仅持有值和返回通道。主线程轮询完成状态，无需等待外网。入口只在离线首层选角地图显示，手动打开才显示详情，检查期间不重复请求。关闭弹层后结果不会强制重新打开。超时、未知格式、无效版本或非法构建号均可手动重试。比较与[发布规则](../releases/README.md)一致。
+[更新面板](../../modules/presentation/src/UpdatePanel.cpp)仅在玩家点按设置内的「检查更新」时发起请求。工作线程仅持有值、取消标记和返回通道。检查期间不重复请求，退出设置会取消本次检查并丢弃迟到的响应。传输层设置连接和读取超时，操作系统正在执行的阻塞调用可延迟结束。主线程不等待网络。分别提示网络错误、限流、清单错误、当前平台无包、已是最新、有新版本及同版本新构建。比较规则见[版本说明](../releases/README.md)。
 
-只有玩家选择「打开下载页」才会调用系统浏览器，下载入口固定为本项目官网。这条路径不写入游戏状态、存档和联机协议。[回归](../../tests/UpdateTests.cpp)覆盖同号重建、跨月、失败与在途请求。
+下载确认框阻止输入穿透，选择「稍后再说」或返回键可取消。只有「前往下载」才会调用系统浏览器。网址由固定的 GitHub 仓库发布路径和校验过的版本标签拼接。此路径不写入游戏状态、存档和联机协议。[回归](../../tests/UpdateTests.cpp)覆盖分平台、同号重建、跨月、失败与请求取消。
 
 ### 战场纵深和手牌转盘
 

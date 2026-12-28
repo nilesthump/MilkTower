@@ -108,7 +108,12 @@ public:
         mClient = game;
         presentation::UpdateSource updates;
 #if defined(MILK_APP_VERSION) && defined(MILK_BUILD_NUMBER)
-        updates = {{MILK_APP_VERSION, MILK_BUILD_NUMBER}, fetchUpdate};
+#if defined(__ANDROID__)
+        constexpr bool kAndroid = true;
+#else
+        constexpr bool kAndroid = false;
+#endif
+        updates = {{MILK_APP_VERSION, MILK_BUILD_NUMBER}, kAndroid, fetchUpdate};
 #endif
         director->runWithScene(
             presentation::makeScene(std::move(game), std::move(error), std::move(updates)));

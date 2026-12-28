@@ -2,9 +2,12 @@
 
 #include "milk/viewmodel/Game.hpp"
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <future>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,29 +20,43 @@ struct ClientBuild
     std::uint32_t buildNumber{};
 };
 
+struct UpdateResponse
+{
+    int code = 0;
+    std::string body;
+};
+
 struct UpdateSource
 {
     ClientBuild local;
+    bool android = false;
     // 后台读取固定站点。仅捕获自有值，不访问场景或会话。
-    std::function<std::string()> fetch;
+    std::function<UpdateResponse(const std::atomic_bool&)> fetch;
 };
 
 enum class UpdateState
 {
+    Idle,
     Checking,
     Current,
-    Available,
-    Failed
+    NewVersion,
+    NewBuild,
+    Unavailable,
+    Invalid,
+    Busy,
+    Failed,
+    OpenFailed
 };
 
 struct UpdateResult
 {
-    UpdateState state = UpdateState::Failed;
+    UpdateState state = UpdateState::Invalid;
     ClientBuild remote;
 };
 
-/// 只读取版本信息。缺字段、非法编号均不可提示下载。同版本同构建视为相同。
-[[nodiscard]] UpdateResult compareUpdate(const ClientBuild& local, std::string_view manifest);
+/// 读取官网 version.json，分别判断当前平台可用性和构建号。同版同号视为相同。
+[[nodiscard]] UpdateResult
+compareUpdate(const ClientBuild& local, bool android, std::string_view manifest);
 
 enum class UpdateAction
 {
@@ -48,24 +65,31 @@ enum class UpdateAction
     Download
 };
 
-/// 主线程持有，后台只返回检查结果。弹窗仅由玩家手动打开。
+/// 主线程持有。仅点按检查时读取，离开设置后取消并丢弃之前的请求。
 class UpdatePanel
 {
 public:
     explicit UpdatePanel(UpdateSource source);
+    ~UpdatePanel();
+    UpdatePanel(const UpdatePanel&) = delete;
+    UpdatePanel& operator=(const UpdatePanel&) = delete;
+
     [[nodiscard]] bool poll();
-    [[nodiscard]] bool close();
+    [[nodiscard]] bool dismiss();
+    void leave();
     [[nodiscard]] UpdateAction tap(int x, int y);
     void draw(std::vector<viewmodel::Item>& items) const;
-    void downloadFailed();
+    [[nodiscard]] std::string releasePage() const;
+    void opened(bool success);
 
 private:
     void check();
+    [[nodiscard]] bool found() const;
 
     UpdateSource mSource;
-    UpdateResult mResult;
+    UpdateResult mResult{UpdateState::Idle, {}};
     std::future<UpdateResult> mRequest;
-    bool mOpen = false;
-    bool mLinkFailed = false;
+    std::chrono::steady_clock::time_point mDeadline{};
+    std::shared_ptr<std::atomic_bool> mCancelled;
 };
 } // namespace milk::presentation
