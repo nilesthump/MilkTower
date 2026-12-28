@@ -123,6 +123,7 @@ footer span{margin-right:auto}
   .tabs img{height:48px;max-width:94%}.tabs{gap:5px}.cards{grid-template-columns:repeat(2,1fr)}
   article p{margin:0 1px;font-size:13px}.cards article{padding:6px 6px 10px}
   .platforms{grid-template-columns:1fr;gap:14px}
+  #android{order:-1}
   .platforms a{padding:14px 18px}#play{padding:42px 0 55px}
   .hint,.notice,#source,.byline,footer{font-size:12px}
   footer div{gap:12px;flex-wrap:wrap;justify-content:center;padding:16px 0}
