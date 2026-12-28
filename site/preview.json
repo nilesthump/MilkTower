@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "version": "v2026.12.0",
+  "buildNumber": 1701,
+  "revision": "4a734502c7e2996f9d4a9b91939cd242fbec5a90",
+  "downloads": {
+    "expiresAt": "2027-01-11T08:24:13Z",
+    "windows": {
+      "run": "52255728186",
+      "artifact": "18034451921"
+    },
+    "android": {
+      "run": "52255728225",
+      "artifact": "18033992382"
+    }
+  }
+}

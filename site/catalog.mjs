@@ -38,3 +38,16 @@ const decks = keys.map((key, i) => {
   return {key, hero: names[i], name, style, cards};
 });
 console.log('const decks = ' + JSON.stringify(decks) + ';');
+
+// Inline temporary Actions links for offline use, independently of the release feed.
+const preview = read('site/preview.json');
+assert.equal(preview.schemaVersion, 1);
+assert.match(preview.revision, /^[0-9a-f]{40}$/);
+assert(Number.isFinite(Date.parse(preview.downloads.expiresAt)));
+for (const platform of ['windows', 'android']) {
+  const {run, artifact} = preview.downloads[platform];
+  assert.match(run, /^[1-9][0-9]*$/);
+  assert.match(artifact, /^[1-9][0-9]*$/);
+}
+const {version, buildNumber, downloads} = preview;
+console.log('const preview = ' + JSON.stringify({version, buildNumber, downloads}) + ';');

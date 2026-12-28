@@ -59,9 +59,11 @@ decks.forEach(({key, hero}, i) => {
 select(0);
 
 // Actions expires the archives. Keep the workflow links as a fallback for later visits.
-if (Date.now() < Date.parse('2027-01-11T05:20:00Z')) {
+if (Date.now() < Date.parse(preview.downloads.expiresAt)) {
   const runs = 'https://github.com/nilesthump/MilkTower/actions/runs/';
-  find('#windows').href = runs + '52230184786/artifacts/18024605747';
-  find('#android').href = runs + '52230184722/artifacts/18023732348';
-  find('#source').textContent = 'v2026.12.0 · 构建 1701 · 86178ac　登录 GitHub 下载。解压后运行 EXE 或安装 APK。';
+  for (const platform of ['windows', 'android']) {
+    const {run, artifact} = preview.downloads[platform];
+    find('#' + platform).href = runs + run + '/artifacts/' + artifact;
+  }
+  find('#source').textContent = preview.version + ' · 构建 ' + preview.buildNumber + '　登录 GitHub 下载试玩包。';
 }

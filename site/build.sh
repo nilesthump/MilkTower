@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 out="${1:-build/site}"
 mkdir -p "$out/media"
-cp site/index.html site/style.css site/main.js "$out/"
+cp site/index.html site/style.css site/main.js site/version.json "$out/"
 node site/catalog.mjs >"$out/catalog.js"
 for name in frog egg mouse chicken dog; do
   ffmpeg -loglevel error -y -i "assets/art/heroes/$name.png" -vf 'scale=-2:430:flags=lanczos' -c:v libwebp -quality 92 "$out/media/$name.webp"
