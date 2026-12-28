@@ -1,0 +1,7 @@
+{
+  "version": "v2026.12.0",
+  "builds": {
+    "windows": 1701,
+    "android": 1701
+  }
+}
