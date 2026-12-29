@@ -29,25 +29,40 @@ function add(parent, tag, text = '') {
   parent.append(node);
   return node;
 }
-function select(index) {
-  const deck = decks[index];
-  find('.heroes').style.setProperty('--accent', accents[index]);
-  [...tabs.children].forEach((tab, i) => tab.setAttribute('aria-pressed', String(i === index)));
-  find('h3').textContent = deck.name;
-  find('.description p').textContent = deck.style;
-  gallery.replaceChildren();
-  for (const {name, cost, lines, rect, exhaust} of deck.cards) {
-    const card = add(gallery, 'article');
+function renderCards(parent, cards) {
+  parent.replaceChildren();
+  for (const {name, cost, count, lines, rect, core, exhaust, priority, policy} of cards) {
+    const card = add(parent, 'article');
     const title = add(card, 'h4', name);
-    add(title, 'span', cost + ' 费');
+    add(title, 'span', '消耗 ' + cost + ' 点能量');
     const art = add(card, 'div');
+    if (core) art.className = 'core';
     const [x, y, w, h] = rect;
     art.style.backgroundSize = (1774 / w * 100) + '% ' + (887 / h * 100) + '%';
     art.style.backgroundPosition = (x / (1774 - w) * 100) + '% ' + (y / (887 - h) * 100) + '%';
-    for (const line of lines) add(card, 'p', line);
+    if (count) add(card, 'small', '起始 ' + count + ' 张');
     if (exhaust) add(card, 'small', '消耗');
+    if (priority) add(card, 'small', '优先级 ' + priority);
+    for (const {phase, text} of lines) {
+      const row = add(card, 'p');
+      add(row, 'b', phase);
+      row.append(text);
+    }
+    if (policy) add(add(card, 'details'), 'summary', '目标失效时').after(policy);
   }
 }
+function select(index) {
+  const deck = decks[index];
+  find('.heroes').style.setProperty('--accent', accents[index % accents.length]);
+  [...tabs.children].forEach((tab, i) => tab.setAttribute('aria-pressed', String(i === index)));
+  find('h3').textContent = deck.name;
+  find('.description p').textContent = deck.style;
+  find('.hint').textContent = '开局 ' + deck.count + ' 张，起手抽 ' + deck.handSize + ' 张。' +
+    (deck.bonusGold == null ? '' : '流派提供 ' + deck.bonusGold + ' 金。');
+  find('.pool').textContent = '战后奖励池 · ' + deck.rewards.join('、');
+  renderCards(gallery, deck.cards);
+}
+renderCards(find('#common-cards'), commons);
 decks.forEach(({key, hero}, i) => {
   const tab = add(tabs, 'button');
   const image = add(tab, 'img');
