@@ -20,6 +20,26 @@ listen.addEventListener('click', () => {
 });
 find('#watch').addEventListener('click', () => video.play().catch(() => video.focus()));
 
+const chapters = [...find('.chapters').querySelectorAll('button')];
+function markChapter() {
+  const current = chapters.filter(button => Number(button.dataset.at) <= video.currentTime).pop();
+  for (const button of chapters) {
+    if (button === current) button.setAttribute('aria-current', 'time');
+    else button.removeAttribute('aria-current');
+  }
+}
+for (const button of chapters) {
+  button.setAttribute('aria-controls', video.id);
+  button.addEventListener('click', () => {
+    video.currentTime = Number(button.dataset.at);
+    video.play().catch(() => video.focus());
+  });
+}
+video.addEventListener('timeupdate', markChapter);
+video.addEventListener('seeked', markChapter);
+markChapter();
+find('.chapters').hidden = false;
+
 const accents = ['#86f6cf', '#ffcd76', '#cec0ff', '#ffa278', '#95caff'];
 const tabs = find('.tabs');
 const gallery = find('.cards');

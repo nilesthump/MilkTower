@@ -74,6 +74,10 @@ video{width:100%;aspect-ratio:16/9}
 .byline,.hint,#source,.notice,footer{color:var(--muted);font-size:14px;line-height:1.8}
 .byline{margin-top:20px;justify-content:space-between}
 .byline a,footer a{color:var(--mint)}
+.chapters:not([hidden]){display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-top:18px}
+.chapters button{padding:11px 0 9px;border-top:3px solid var(--stroke);font-size:16px;font-weight:700}
+.chapters span{display:block;margin-bottom:4px;font:14px monospace;color:var(--muted)}
+.chapters button:hover,.chapters [aria-current],.chapters [aria-current] span{color:var(--mint);border-color:var(--mint)}
 .heroes{background:radial-gradient(ellipse at 50% 55%,#27234b7a,transparent 65%)}
 .tabs,.cards,.platforms{display:grid;grid-template-columns:repeat(5,1fr);gap:14px}
 .tabs{margin:auto;max-width:875px}
@@ -118,6 +122,9 @@ footer span{margin-right:auto}
   .actions{gap:13px;justify-content:center}.actions a{font-size:15px;height:48px;gap:7px;padding:0 16px}
   .party{bottom:9%;width:min(106%,540px);right:auto;height:32%}
   .film,.heroes{padding:25px 0 35px}
+  .chapters:not([hidden]){grid-template-columns:repeat(3,1fr);margin-top:12px}
+  .chapters button{font-size:14px;padding:7px 0}
+  .chapters span{font-size:12px}
   .chapter{margin-bottom:22px}.chapter small{font-size:12px}
   .tabs button{flex-direction:column;gap:2px;font-size:15px;padding:6px 0 10px}
   .tabs img{height:48px;max-width:94%}.tabs{gap:5px}.cards{grid-template-columns:repeat(2,1fr)}
