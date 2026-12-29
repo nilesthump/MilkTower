@@ -55,6 +55,12 @@ enum class RoomPhase
     Recovering
 };
 
+struct PartyDraft
+{
+    std::vector<std::size_t> avatars;
+    std::vector<std::uint32_t> styles;
+    bool continuing = false;
+};
 // 固定两席，连接绑定第 2 席。只有房主能把意图转成带顺序号的提交。
 class Room
 {
@@ -69,6 +75,10 @@ public:
     void host(std::uint16_t port, std::uint64_t seed, std::uint32_t avatar, std::uint64_t rules);
     void search(std::uint16_t port);
     void join(ports::Endpoint endpoint, std::uint32_t avatar, std::uint64_t rules);
+    void invite(std::size_t index);
+    void prepare(PartyDraft draft);
+    const PartyDraft& draft() const;
+    void pick(std::size_t actor, std::size_t avatar, std::uint32_t style, const RunSetup& rules);
     void ready();
     void begin(const Run& run, BranchOrigin parent = {});
     [[nodiscard]] const BranchOrigin& parent() const;
@@ -114,7 +124,11 @@ private:
     void release();
     void acceptGuest(std::uint32_t avatar);
     void fragment(ports::Packet& packet);
-    void handshake(ports::Packet packet, const Mode& mode);
+    void handshake(ports::Packet packet, const RunSetup& setup);
+    void updateDraft(ports::Packet packet, const RunSetup& setup);
+    void publishDraft();
+    PartyDraft mDraft;
+    std::uint64_t mDraftRevision = 0;
     bool commit(std::size_t seat, ports::Intent intent, const Apply& apply);
     bool authorize(ports::Packet request, const Run& run, const Apply& apply);
     std::uint64_t checksum(const Run& run) const;

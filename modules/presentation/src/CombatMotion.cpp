@@ -50,7 +50,7 @@ void CombatMotion::track(const viewmodel::Item& item, ax::Node* node)
     {
         case ActorPart::Body:
             actor.compact = item.rect.h < 140;
-            actor.puppet.bind(*static_cast<ax::Sprite*>(node), item.value);
+            actor.puppet.bind(*static_cast<ax::Sprite*>(node), item.value, item.hover);
             break;
         case ActorPart::Shadow:
             actor.shadows.emplace_back(node, node->getPosition());
@@ -217,8 +217,9 @@ void CombatMotion::sample(Cue& cue)
     const auto& body = source.puppet;
     const float reach = source.compact ? 86.f : 155.f;
     const auto from =
-        body.center() + Vec2((cue.beat.source == 0 || cue.beat.source >= 3) ? reach : -141,
-                             body.name() == "bat" ? -10 : (source.compact ? 15 : 31));
+        body.center() +
+        Vec2((cue.beat.source == 0 || cue.beat.source >= 3) ? reach : -141,
+             (body.name() == "bat" || body.name() == "moth") ? -10 : (source.compact ? 15 : 31));
     for (const auto& hit : cue.beat.impacts)
     {
         auto& target = mActors.at(hit.target);

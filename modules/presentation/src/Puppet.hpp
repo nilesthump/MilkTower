@@ -34,7 +34,7 @@ enum class Joint
 class Puppet
 {
 public:
-    void bind(ax::Sprite& sprite, std::string name);
+    void bind(ax::Sprite& sprite, std::string name, int hover);
     void pose(float clock, const Gesture& motion);
     [[nodiscard]] ax::Vec2 offset() const;
     [[nodiscard]] ax::Vec2 center() const;
@@ -51,6 +51,7 @@ private:
     ax::Node* mLids = nullptr;
     std::array<ax::Sprite*, static_cast<int>(Joint::Count)> mParts{};
     ax::Vec2 mBase;
+    float mHover = 0;
     float mScale = 1;
     float mMotionScale = 1;
 };

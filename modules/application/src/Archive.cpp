@@ -1,4 +1,5 @@
 #include "milk/application/Archive.hpp"
+#include "Stage.hpp"
 #include "milk/ports/Fields.hpp"
 
 #include <algorithm>
@@ -28,6 +29,10 @@ void serialize(Fields& f, Fighter& v)
 void serialize(Fields& f, Enemy& v)
 {
     f(v.id, v.body, v.attack);
+    if (f.version() >= 3)
+    {
+        f(v.species, v.rainShield);
+    }
 }
 void serialize(Fields& f, BattleCard& v)
 {
@@ -47,6 +52,10 @@ void serialize(Fields& f, Character& v)
       v.handSize,
       v.shuffleState,
       v.exhausted);
+    if (f.version() >= 3)
+    {
+        f(v.attackBonus);
+    }
 }
 void serialize(Fields& f, StepResult& v)
 {
@@ -137,6 +146,11 @@ void serialize(Fields& f, GenerationReport& v)
       v.mapState,
       v.failure);
 }
+void serialize(Fields& f, GoldChange& v)
+{
+    f(v.player, v.amount, v.balance, v.reason);
+}
+
 void serialize(Fields& f, RunState& v)
 {
     f(v.phase,
@@ -153,13 +167,39 @@ void serialize(Fields& f, RunState& v)
       v.routeVote,
       v.option,
       v.confirmed);
+    if (f.version() >= 3)
+    {
+        auto& inv = v.inventory;
+        f(inv.weapon, inv.bag, inv.treasures, inv.removed);
+    }
 }
 namespace
 {
 // 固定编号分区，空值仅表示删除。新增实体和删除操作均需随批次原子生效。
 constexpr std::uint32_t kHeader = 1, kMap = 2, kBattle = 3, kSeats = 100, kHeroes = 1000,
                         kEnemies = 2000;
-constexpr std::uint32_t kSchema = 2;
+constexpr std::uint32_t kSchema = 2, kCampaignSchema = 3, kCampaign = 4;
+
+bool campaign(const RunSetup& setup)
+{
+    return setup.economy.enabled || setup.world.floors > 1;
+}
+template <class T>
+std::string record(unsigned version, T item)
+{
+    Fields fields;
+    fields.version(version);
+    fields(item);
+    return fields.take();
+}
+template <class T>
+bool loadRecord(unsigned version, std::string_view source, T& item)
+{
+    Fields fields(source);
+    fields.version(version);
+    fields(item);
+    return fields.done();
+}
 std::string_view get(const Records& blocks, std::uint32_t key)
 {
     auto it = blocks.find(key);
@@ -171,13 +211,13 @@ bool matchesLoadout(const RunSetup& setup, std::size_t seat, const RunState& pla
     {
         return true;
     }
-    // 当前规则只允许追加永久牌。奖励和商店购入的牌可以跨流派，不得替换初始实例。
-    const auto& kit = setup.loadouts[setup.avatars[seat]];
-    if (player.deck.size() < kit.deck.size())
+    // 旧包只允许追加。新版由 validEconomy 同时复核剩余实例与移除记录。
+    const auto& kit = *selectedLoadout(setup, seat);
+    if (!setup.economy.enabled && player.deck.size() < kit.deck.size())
     {
         return false;
     }
-    for (std::size_t i = 0; i < kit.deck.size(); ++i)
+    for (std::size_t i = 0; !setup.economy.enabled && i < kit.deck.size(); ++i)
     {
         const auto& card = player.deck[i];
         if (card.definition != kit.deck[i] ||
@@ -253,7 +293,8 @@ bool validMap(const Run& run, const RunSetup& setup)
     std::set<NodeId> ids;
     for (const auto& node : run.nodes())
     {
-        if (node.kind < NodeKind::Battle || node.kind > NodeKind::Story ||
+        if (node.kind < NodeKind::Battle ||
+            node.kind > (campaign(setup) ? NodeKind::Treasure : NodeKind::Story) ||
             !ids.insert(node.id).second || node.enemies.size() > 2 || node.heal < 0 ||
             std::ranges::find(setup.nodes, node.id, &Node::id) == setup.nodes.end())
         {
@@ -341,7 +382,7 @@ bool validMap(const Run& run, const RunSetup& setup)
     }
     return type == NodeKind::Battle || type == NodeKind::Boss;
 }
-bool readBattle(const Records& records, const Run& run, battle::BattleState& b)
+bool readBattle(const Records& records, const Run& run, battle::BattleState& b, unsigned version)
 {
     std::size_t enemies = 0;
     if (!unpack(get(records, kBattle),
@@ -363,15 +404,30 @@ bool readBattle(const Records& records, const Run& run, battle::BattleState& b)
     b.enemies.resize(enemies);
     for (std::size_t i = 0; i < enemies; ++i)
     {
-        if (!unpack(get(records, kEnemies + i), b.enemies[i]))
+        if (!loadRecord(version, get(records, kEnemies + i), b.enemies[i]) ||
+            b.enemies[i].species < battle::Species::Mushroom ||
+            b.enemies[i].species > battle::Species::Lantern)
         {
             return false;
+        }
+    }
+    if (version == 2)
+    {
+        const auto* node = run.findNode(run.state().path.back());
+        if (!node || node->enemies.size() != enemies)
+        {
+            return false;
+        }
+        for (std::size_t i = 0; i < enemies; ++i)
+        {
+            b.enemies[i].species = node->enemies[i].species;
         }
     }
     for (std::size_t seat = 0; seat < run.seats(); ++seat)
     {
         auto& h = b.characters[seat];
-        if (!unpack(get(records, kHeroes + seat), h) ||
+        if (!loadRecord(version, get(records, kHeroes + seat), h) ||
+            (run.state().phase == RunPhase::Battle && h.attackBonus != run.attackBonus(seat)) ||
             static_cast<std::size_t>(h.id) != seat + 1 || run.state(seat).health != h.body.health)
         {
             return false;
@@ -404,17 +460,27 @@ Records RunArchive::capture(const Run& run)
 {
     const auto& setup = run.mSetup;
     Records data;
-    data[kHeader] = pack(kSchema,
+    const auto schema = campaign(setup) ? kCampaignSchema : kSchema;
+    if (schema == kCampaignSchema)
+    {
+        data[kCampaign] = pack(setup.floor,
+                               run.mCompleted,
+                               setup.styles,
+                               run.mWallets,
+                               run.mPlayerIds,
+                               run.mLedger);
+    }
+    data[kHeader] = pack(schema,
                          run.mGeneration,
                          setup.controllers,
                          setup.avatars,
                          run.mControlVersion,
                          run.mTeamGold,
                          run.mConflict);
-    data[kMap] = pack(setup.nodes);
+    data[kMap] = record(schema, setup.nodes);
     for (std::size_t seat = 0; seat < run.seats(); ++seat)
     {
-        data[kSeats + seat] = pack(run.state(seat));
+        data[kSeats + seat] = record(schema, run.state(seat));
     }
     if (const auto* b = run.battleState())
     {
@@ -430,11 +496,11 @@ Records RunArchive::capture(const Run& run)
                              b->targetState);
         for (std::size_t i = 0; i < b->characters.size(); ++i)
         {
-            data[kHeroes + i] = pack(b->characters[i]);
+            data[kHeroes + i] = record(schema, b->characters[i]);
         }
         for (std::size_t i = 0; i < b->enemies.size(); ++i)
         {
-            data[kEnemies + i] = pack(b->enemies[i]);
+            data[kEnemies + i] = record(schema, b->enemies[i]);
         }
     }
     return data;
@@ -523,8 +589,8 @@ std::optional<Run> RunArchive::restore(RunSetup rules, const Records& records)
                 epoch,
                 team,
                 conflict) ||
-        schema != kSchema || !epoch || team < 0 || !gen.startingCharacters ||
-        gen.startingCharacters > rules.mode.maxCharacters ||
+        schema != (campaign(rules) ? kCampaignSchema : kSchema) || !epoch || team < 0 ||
+        !gen.startingCharacters || gen.startingCharacters > rules.mode.maxCharacters ||
         gen.startingCharacters < rules.mode.minCharacters ||
         rules.controllers.size() != gen.startingCharacters ||
         rules.avatars.size() != gen.startingCharacters || gen.algorithm != rules.stage.algorithm)
@@ -547,6 +613,25 @@ std::optional<Run> RunArchive::restore(RunSetup rules, const Records& records)
     }
     rules.seats = gen.startingCharacters;
     rules.seed = gen.seed;
+    std::vector<int> wallets;
+    std::vector<std::size_t> players;
+    std::vector<GoldChange> ledger;
+    std::uint64_t completed = 0;
+    if (campaign(rules))
+    {
+        if (!unpack(get(records, kCampaign),
+                    rules.floor,
+                    completed,
+                    rules.styles,
+                    wallets,
+                    players,
+                    ledger) ||
+            !rules.floor || rules.floor > rules.world.floors || !validateStyles(rules))
+        {
+            return {};
+        }
+        rules.templateNodes = rules.nodes;
+    }
     if (!Run::validLoadouts(rules))
     {
         return {};
@@ -557,29 +642,101 @@ std::optional<Run> RunArchive::restore(RunSetup rules, const Records& records)
     run.mControlVersion = epoch;
     run.mTeamGold = team;
     run.mConflict = conflict;
+    if (campaign(setup))
+    {
+        run.mCompleted = completed;
+        run.mPlayerIds = std::move(players);
+        run.mWallets = std::move(wallets);
+        run.mLedger = std::move(ledger);
+    }
     auto original = setup;
-    if (!unpack(get(records, kMap), setup.nodes) || setup.nodes.size() != original.nodes.size())
+    if (!loadRecord(schema, get(records, kMap), setup.nodes) ||
+        setup.nodes.size() != original.nodes.size())
     {
         return {};
     }
+    if (setup.world.floors > 1)
+    {
+        // 用原模板复核不可变拓扑。揭示过的敌群、库存、抽取游标一律从记录恢复。
+        auto expected = original;
+        GenerationReport generated;
+        if (!stage::generate(expected, generated))
+        {
+            return {};
+        }
+        for (const auto& node : setup.nodes)
+        {
+            auto source = std::ranges::find(expected.nodes, node.id, &Node::id);
+            if (source == expected.nodes.end() || source->kind != node.kind ||
+                source->next != node.next || source->seed != node.seed)
+            {
+                return {};
+            }
+        }
+    }
+    if (!campaign(setup))
+    {
+        // 旧记录中没有种类字段，沿用原始规则包在节点加载时的外观关联。
+        for (auto& node : setup.nodes)
+        {
+            auto source = std::ranges::find(original.nodes, node.id, &Node::id);
+            if (source == original.nodes.end())
+            {
+                return {};
+            }
+            const auto copySpecies = [](auto& to, const auto& from)
+            {
+                for (std::size_t i = 0; i < std::min(to.size(), from.size()); ++i)
+                {
+                    to[i].species = from[i].species;
+                }
+            };
+            if (source->encounters.empty())
+            {
+                copySpecies(node.enemies, source->enemies);
+            }
+            else
+            {
+                copySpecies(node.enemies, source->encounters.front().enemies);
+                for (std::size_t i = 0;
+                     i < std::min(node.encounters.size(), source->encounters.size());
+                     ++i)
+                {
+                    copySpecies(node.encounters[i].enemies, source->encounters[i].enemies);
+                }
+            }
+        }
+    }
     for (std::size_t i = 0; i < setup.seats; ++i)
     {
-        if (!unpack(get(records, kSeats + i), run.mStates[i]) ||
+        if (!loadRecord(schema, get(records, kSeats + i), run.mStates[i]) ||
             !matchesLoadout(setup, i, run.mStates[i]))
         {
             return {};
         }
     }
-    if (!validPlayers(run, setup) || !validMap(run, original))
+    if (!validPlayers(run, setup) || !validMap(run, original) || !run.validEconomy())
     {
         return {};
     }
     const auto phase = run.state().phase;
+    const auto finished = run.state().path.size() - (phase == RunPhase::Map ? 0 : 1);
+    if (campaign(setup))
+    {
+        if (completed != (setup.floor - 1) * setup.stage.floors.size() + finished)
+        {
+            return {};
+        }
+    }
+    else
+    {
+        run.mCompleted = finished;
+    }
     if (phase == RunPhase::Battle || phase == RunPhase::Reward || phase == RunPhase::Victory ||
         phase == RunPhase::Defeat)
     {
         battle::BattleState state;
-        if (!readBattle(records, run, state))
+        if (!readBattle(records, run, state, schema))
         {
             return {};
         }

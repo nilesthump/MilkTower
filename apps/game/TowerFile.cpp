@@ -1,4 +1,6 @@
 #include "TowerFile.hpp"
+#include "EconomyFile.hpp"
+#include "WorldFile.hpp"
 
 #include "milk/application/Run.hpp"
 #include "milk/content/RuleCatalog.hpp"
@@ -239,16 +241,35 @@ battle::ReactionRule readReaction(const Json& entry)
             effect};
 }
 
-std::vector<battle::Enemy> readEnemies(const Json& array)
+std::vector<battle::Enemy> readEnemies(const Json& array, bool boss, bool modern)
 {
     std::vector<battle::Enemy> enemies;
     std::uint32_t id = 1;
     for (const auto& enemy : list(array, 1, 2))
     {
-        check(enemy, {"health", "defense", "attack", "reactions"});
+        check(enemy, {"health", "defense", "attack", "reactions", "species"});
+        if (!modern && enemy.contains("species"))
+        {
+            throw std::invalid_argument("怪物种类需要规则格式 3");
+        }
         const int hp = stat(enemy.at("health"));
         const int defense = enemy.contains("defense") ? stat(enemy.at("defense"), 0) : 0;
-        enemies.push_back({battle::EnemyId{id++}, {hp, hp, defense}, stat(enemy.at("attack"))});
+        auto& entity = enemies.emplace_back();
+        entity.id = battle::EnemyId{id++};
+        entity.body.health = hp;
+        entity.body.maxHealth = hp;
+        entity.body.defense = defense;
+        entity.attack = stat(enemy.at("attack"));
+        if (enemy.contains("species"))
+        {
+            enemies.back().species = milk::worldfile::species(enemy.at("species"));
+        }
+        else
+        {
+            enemies.back().species = boss                  ? battle::Species::King
+                                     : enemies.size() == 2 ? battle::Species::Bat
+                                                           : battle::Species::Mushroom;
+        }
         if (enemy.contains("reactions"))
         {
             for (const auto& entry : list(enemy.at("reactions"), 1, 64))
@@ -317,7 +338,7 @@ application::Mode readMode(const Json& item)
     mode.allowDuplicates = item.at("allowDuplicates").get<bool>();
     mode.route = readPolicy(item.at("route"));
     mode.startingGold = stat(item.at("startingGold"), 0);
-    mode.teamGold = stat(item.at("teamGold"), 0);
+    mode.teamGold = item.contains("teamGold") ? stat(item.at("teamGold"), 0) : 0;
     mode.avatarCount = number(item.at("avatarCount"), 1, 5);
     if (item.contains("transfers"))
     {
@@ -377,13 +398,14 @@ std::vector<application::Loadout>
 readLoadouts(const Json& entries, const content::RuleCatalog& catalog, std::size_t avatarCount)
 {
     std::vector<application::Loadout> result;
-    for (const auto& kit : list(entries, avatarCount, 5))
+    for (const auto& kit : list(entries, avatarCount, 32))
     {
-        check(kit, {"name", "style", "deck", "rewards"});
+        check(kit, {"name", "style", "deck", "rewards", "id", "avatar", "bonusGold"});
         result.push_back({readLabel(kit.at("name")),
                           readLabel(kit.at("style")),
                           readCards(kit.at("deck"), catalog, false),
                           readCards(kit.at("rewards"), catalog, true)});
+        readStyle(kit, result.back());
     }
     return result;
 }
@@ -463,7 +485,8 @@ application::StoryStep readBranch(const Json& item, const content::RuleCatalog& 
     return branch;
 }
 
-application::Node readNode(const Json& item, bool generated, const content::RuleCatalog& catalog)
+application::Node
+readNode(const Json& item, bool generated, const content::RuleCatalog& catalog, bool modern)
 {
     application::Node node{number(item.at("id")),
                            item.at("name").get<std::string>(),
@@ -528,7 +551,8 @@ application::Node readNode(const Json& item, bool generated, const content::Rule
     }
     if (item.contains("enemies"))
     {
-        node.enemies = readEnemies(item.at("enemies"));
+        node.enemies =
+            readEnemies(item.at("enemies"), node.kind == application::NodeKind::Boss, modern);
         return node;
     }
     std::set<std::uint32_t> ids;
@@ -546,7 +570,11 @@ application::Node readNode(const Json& item, bool generated, const content::Rule
         const int health =
             entry.contains("maxHealthPercent") ? stat(entry.at("maxHealthPercent"), 1, 100) : 100;
         fallback |= count == 1 && health == 100;
-        node.encounters.push_back({id, readEnemies(entry.at("enemies")), count, health});
+        node.encounters.push_back(
+            {id,
+             readEnemies(entry.at("enemies"), node.kind == application::NodeKind::Boss, modern),
+             count,
+             health});
     }
     if (!fallback)
     {
@@ -567,7 +595,8 @@ std::variant<application::RunSetup, std::string> loadTower(const std::filesystem
             return "无法读取 tower.json 或超过 64 KiB";
         }
         const auto doc = parse(stream);
-        const bool generated = stat(doc.at("schemaVersion"), 1, 2) == 2;
+        const auto schema = stat(doc.at("schemaVersion"), 1, 3);
+        const bool generated = schema >= 2;
         application::RunSetup setup;
         if (generated)
         {
@@ -582,13 +611,42 @@ std::variant<application::RunSetup, std::string> loadTower(const std::filesystem
                    "floors",
                    "stage",
                    "mode",
-                   "scale"});
+                   "scale",
+                   "economy",
+                   "world"});
+            if (schema == 3)
+            {
+                setup.world = milk::worldfile::read(doc.at("world"));
+                setup.economy = readEconomy(doc.at("economy"));
+            }
+            else if (doc.contains("world") || doc.contains("economy"))
+            {
+                throw std::invalid_argument("分层地图与玩家经济需要规则格式 3");
+            }
+            if (schema == 3 && !doc.contains("loadouts"))
+            {
+                return "新版地图缺少角色流派";
+            }
             setup.stage = readStage(doc.at("stage"));
             setup.mode = readMode(doc.at("mode"));
             setup.scale = readScale(doc.at("scale"));
             if (doc.contains("loadouts"))
             {
                 setup.loadouts = readLoadouts(doc.at("loadouts"), catalog, setup.mode.avatarCount);
+                if (schema == 3)
+                {
+                    std::set<std::uint32_t> ids;
+                    std::set<std::size_t> avatars;
+                    for (const auto& kit : setup.loadouts)
+                    {
+                        if (!kit.id || !ids.insert(kit.id).second ||
+                            kit.avatar >= setup.mode.avatarCount ||
+                            !avatars.insert(kit.avatar).second)
+                        {
+                            return "流派编号或角色绑定无效 " + kit.name;
+                        }
+                    }
+                }
             }
         }
         else
@@ -612,7 +670,7 @@ std::variant<application::RunSetup, std::string> loadTower(const std::filesystem
             }
             for (const auto& item : list(floors.at(i), 1, 2))
             {
-                auto node = readNode(item, generated, catalog);
+                auto node = readNode(item, generated, catalog, schema == 3);
                 if ((i == 0) != (std::ranges::find(setup.entries, node.id) != setup.entries.end()))
                 {
                     return "入口必须恰好覆盖首层";

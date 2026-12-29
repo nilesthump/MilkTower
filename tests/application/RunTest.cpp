@@ -1,5 +1,6 @@
 #include "TowerFile.hpp"
 
+#include "milk/application/Economy.hpp"
 #include "milk/application/Room.hpp"
 #include "milk/application/Run.hpp"
 #include "milk/content/RuleCatalog.hpp"
@@ -511,6 +512,86 @@ void act(Tower& run, const content::RuleCatalog& catalog)
     FAIL() << "未找到可支付的牌，战斗没有进入结束阶段";
 }
 
+// 与经济专题按同一条路线核账。使用正式卡牌和数值，前面所有商店和战后选牌均跳过。
+TEST(TowerRun, LastShopAndRemovalReconcileWithTheEntireShippedExpedition)
+{
+    const std::filesystem::path root{MILK_CONTENT_DIR};
+    content::CatalogLoader loader;
+    ASSERT_FALSE(loader.reload(root / "cards"));
+    const auto catalog = loader.current();
+    auto setup = std::get<RunSetup>(game::loadTower(root / "tower.json", *catalog));
+    setup.seed = 1;
+    setup.avatars = {0};
+    auto run = std::get<Tower>(Tower::create(setup));
+    for (int floor = 1; floor <= 3; ++floor)
+    {
+        for (const auto id : {12U, 22U, 32U, 42U, 51U})
+        {
+            SCOPED_TRACE(floor);
+            SCOPED_TRACE(id);
+            const bool lastShop = floor == 3 && id == 42;
+            ASSERT_TRUE(run.enter(id));
+            for (int step = 0; step < 128 && run.state().phase == RunPhase::Battle; ++step)
+            {
+                ASSERT_NO_FATAL_FAILURE(act(run, *catalog));
+            }
+            if (run.state().phase == RunPhase::Reward)
+            {
+                ASSERT_TRUE(run.reward(std::nullopt));
+                const auto& bag = run.state().inventory.bag;
+                if (run.hasOverflow())
+                {
+                    ASSERT_TRUE(run.discardGear(0, bag.front()));
+                }
+                ASSERT_FALSE(bag.empty());
+                const auto best = std::ranges::max(bag,
+                                                   {},
+                                                   [](auto item)
+                                                   {
+                                                       return gear(item)->damage;
+                                                   });
+                if (run.attackBonus(0) < gear(best)->damage)
+                {
+                    ASSERT_TRUE(run.equip(0, best));
+                }
+            }
+            else if (run.state().phase == RunPhase::Shop || run.state().phase == RunPhase::Story)
+            {
+                if (lastShop)
+                {
+                    ASSERT_TRUE(run.refresh(0));
+                }
+                ASSERT_TRUE(run.choose(0, lastShop ? 7 : 0));
+                ASSERT_TRUE(run.confirm(0));
+                ASSERT_EQ(run.state().phase, RunPhase::Map);
+            }
+            if ((floor == 1 && id == 12) || lastShop)
+            {
+                const auto& deck = run.state().deck;
+                const auto it = std::ranges::find(deck, DefinitionId{2}, &BattleCard::definition);
+                ASSERT_NE(it, deck.end());
+                ASSERT_TRUE(run.removeCard(0, it->id));
+            }
+        }
+    }
+    ASSERT_EQ(run.state().phase, RunPhase::Victory);
+    EXPECT_EQ(run.state().deck.size(), 24U);
+    EXPECT_EQ(run.state().deck.back().definition, DefinitionId{411});
+    EXPECT_EQ(run.balance(0), 25);
+    EXPECT_EQ(run.ledger(),
+              (std::vector<GoldChange>{{0, 25, 25, GoldReason::Opening},
+                                       {0, 5, 30, GoldReason::Battle},
+                                       {0, -12, 18, GoldReason::Removal},
+                                       {0, 5, 23, GoldReason::Battle},
+                                       {0, 5, 28, GoldReason::Battle},
+                                       {0, 5, 33, GoldReason::Battle},
+                                       {0, 10, 43, GoldReason::Boss},
+                                       {0, 5, 48, GoldReason::Battle},
+                                       {0, -2, 46, GoldReason::Refresh},
+                                       {0, -9, 37, GoldReason::Purchase},
+                                       {0, -12, 25, GoldReason::Removal}}));
+}
+
 // 加载客户端同一套牌与地图。每次都选第一条或最后一条路，两局覆盖全部节点。
 void playBothBranches(const std::filesystem::path& map, std::size_t avatar = 0)
 {
@@ -538,6 +619,31 @@ void playBothBranches(const std::filesystem::path& map, std::size_t avatar = 0)
             ASSERT_NE(state.phase, RunPhase::Defeat);
             if (state.phase == RunPhase::Map)
             {
+                const auto& bag = state.inventory.bag;
+                if (run.hasOverflow())
+                {
+                    ASSERT_FALSE(bag.empty());
+                    const auto weakest = std::ranges::min(bag,
+                                                          {},
+                                                          [](auto id)
+                                                          {
+                                                              return gear(id)->damage;
+                                                          });
+                    ASSERT_TRUE(run.discardGear(0, weakest));
+                }
+                if (!bag.empty())
+                {
+                    const auto best = std::ranges::max(bag,
+                                                       {},
+                                                       [](auto id)
+                                                       {
+                                                           return gear(id)->damage;
+                                                       });
+                    if (gear(best)->damage > run.attackBonus(0))
+                    {
+                        ASSERT_TRUE(run.equip(0, best));
+                    }
+                }
                 ASSERT_FALSE(state.choices.empty());
                 const NodeId node = takeLast ? state.choices.back() : state.choices.front();
                 ASSERT_TRUE(run.enter(node));
@@ -552,7 +658,13 @@ void playBothBranches(const std::filesystem::path& map, std::size_t avatar = 0)
             {
                 const auto& options = run.findNode(state.path.back())->options;
                 ASSERT_FALSE(options.empty());
-                ASSERT_TRUE(run.choose(0, options.front().id));
+                const auto affordable =
+                    std::ranges::find_if(options,
+                                         [&](const auto& choice)
+                                         {
+                                             return choice.price <= run.balance(0);
+                                         });
+                ASSERT_TRUE(run.choose(0, affordable == options.end() ? 0 : affordable->id));
                 ASSERT_TRUE(run.confirm(0));
                 ASSERT_FALSE(run.conflict());
             }
@@ -570,6 +682,12 @@ TEST(TowerRun, LegacyFourFloorMapReachesBossVictoryThroughBothBranches)
 {
     playBothBranches(std::filesystem::path{MILK_CONTENT_DIR}.parent_path() /
                      "tests/lan/TowerV1.json");
+}
+
+TEST(TowerRun, LegacyTenCardMapStillReachesBossVictoryOnBothBranches)
+{
+    playBothBranches(std::filesystem::path{MILK_CONTENT_DIR}.parent_path() /
+                     "tests/lan/TowerV2.json");
 }
 
 TEST(TowerRun, ShippedDataReachesBossVictoryThroughBothBranches)

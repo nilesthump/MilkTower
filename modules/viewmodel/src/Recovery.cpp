@@ -1,6 +1,7 @@
 #include "milk/ports/Fields.hpp"
 #include "milk/viewmodel/Game.hpp"
 
+#include <algorithm>
 #include <utility>
 
 namespace milk::viewmodel
@@ -11,6 +12,10 @@ void Game::art(application::Portraits data, application::Room::SaveArt save)
 }
 void Game::attach(std::unique_ptr<ports::IStore> store, std::string data, Load loader)
 {
+    if (mSetup.economy.enabled)
+    {
+        mStartingPackage = data;
+    }
     mLoader = std::move(loader);
     mProgress.attach(std::move(store), std::move(data));
 }
@@ -33,7 +38,11 @@ void Game::connectCatalog()
                       incoming->first.seed = mSetup.seed;
                       mSetup = std::move(incoming->first);
                       mNames = std::move(incoming->second);
-                      startParty(false);
+                      if (!mSetup.economy.enabled)
+                      {
+                          mPageState = Page::Playing;
+                          startParty(false);
+                      }
                       return true;
                   });
 }
@@ -44,7 +53,10 @@ void Game::suspend()
         mProgress.saveForExit(false);
         return;
     }
-    mProgress.observe(mRun, mRoom, true);
+    if (mPageState == Page::Playing)
+    {
+        mProgress.observe(mRun, mRoom, true);
+    }
 }
 void Game::resume()
 {
@@ -64,6 +76,8 @@ void Game::resume()
         return;
     }
     auto run = application::RunArchive::restore(loaded->first, records);
+    const bool wasGuest = run && point->mode == "guest" && run->playerIds().size() == 2 &&
+                          std::ranges::find(run->controllers(), 1) != run->controllers().end();
     if (!run ||
         (application::RunArchive::legacy(records) ? application::legacyRunChecksum(*run)
                                                   : application::runChecksum(*run)) != checksum ||
@@ -71,6 +85,13 @@ void Game::resume()
     {
         return;
     }
+    if (wasGuest)
+    {
+        auto ids = run->playerIds();
+        std::swap(ids[0], ids[1]);
+        (void)run->bindPlayers(std::move(ids));
+    }
+    mPageState = Page::Playing;
     mRoom.leave();
     loaded->first.seed = mSetup.seed;
     mSetup = std::move(loaded->first);
@@ -85,7 +106,10 @@ void Game::resume()
 void Game::tap(int x, int y)
 {
     actionAt(x, y);
-    mProgress.observe(mRun, mRoom);
+    if (mPageState == Page::Playing)
+    {
+        mProgress.observe(mRun, mRoom);
+    }
 }
 bool Game::tick(bool canDeliver, Screen& before)
 {
@@ -102,7 +126,7 @@ bool Game::tick(bool canDeliver, Screen& before)
     }
     const bool recovering = mRoom.phase() == application::RoomPhase::Recovering;
     const auto changed = step(canDeliver, before);
-    if (changed)
+    if (changed && mPageState == Page::Playing)
     {
         mProgress.observe(mRun, mRoom, recovering && online());
     }

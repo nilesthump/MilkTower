@@ -7,7 +7,7 @@ namespace milk::network
 {
 namespace
 {
-constexpr std::uint32_t kVersion = 2;
+constexpr std::uint32_t kVersion = 3;
 std::string pack(const ports::Packet& p)
 {
     return protocol::encode({kVersion,
@@ -51,8 +51,8 @@ std::optional<ports::Packet> unpack(std::string_view bytes)
                  resource,
                  actor,
                  flags] = *fields;
-    if (version != kVersion || kind > static_cast<unsigned>(ports::Message::Fragment) || seat > 1 ||
-        choice > static_cast<unsigned>(ports::Choice::Refresh))
+    if (version != kVersion || kind > static_cast<unsigned>(ports::Message::Draft) || seat > 1 ||
+        choice > static_cast<unsigned>(ports::Choice::BuyGear))
     {
         return {};
     }

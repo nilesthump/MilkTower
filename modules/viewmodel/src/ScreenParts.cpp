@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -62,14 +63,69 @@ std::string hp(int value, int max)
     return to_string(value) + " / " + to_string(max);
 }
 
+namespace
+{
+// 引用一次攻击的汇总结果。主攻与追击并存时按攻击顺序命名，屏蔽内部步骤号。
+std::string attackName(const CardDefinition& card, std::size_t from)
+{
+    const auto attack = [](const Step& step)
+    {
+        return std::holds_alternative<Attack>(step);
+    };
+    const auto total = std::ranges::count_if(card.steps, attack);
+    if (total <= 1)
+    {
+        return "本次攻击";
+    }
+    const auto n = std::count_if(card.steps.begin(), card.steps.begin() + from, attack);
+    if (n == 0)
+    {
+        return "首轮攻击";
+    }
+    return n + 1 == total ? "最后一轮攻击" : "第 " + to_string(n + 1) + " 轮攻击";
+}
+
+bool multiple(const CardDefinition& card, std::size_t from)
+{
+    const auto* hit = std::get_if<Attack>(&card.steps.at(from));
+    return hit && (hit->hits > 1 || hit->target == Target::AllEnemies);
+}
+
 struct Describe
 {
+    const CardDefinition& card;
+    bool full;
+
     std::string operator()(const Attack& v) const
     {
-        return std::string{v.target == Target::Selected      ? "单体伤害 "
-                           : v.target == Target::RandomEnemy ? "随机伤害 "
-                                                             : "全体伤害 "} +
-               to_string(v.amount) + (v.hits > 1 ? " × " + to_string(v.hits) : "");
+        const auto hits = to_string(v.hits);
+        const auto damage = to_string(v.amount);
+        const auto times = v.hits > 1 ? "连续 " + hits + " 次" : "";
+        if (v.target == Target::RandomEnemy)
+        {
+            if (v.hits == 1)
+            {
+                return full ? "随机对一个存活敌人造成 " + damage + " 点伤害"
+                            : "随机单体 " + damage + " 点伤害";
+            }
+            const bool shared = v.batch == BatchMode::Combined;
+            if (!full)
+            {
+                return hits + (shared ? " 次对同一随机目标各 " : " 次，每次随机单体 ") + damage +
+                       " 点";
+            }
+            return shared ? "随机选择一个存活敌人，" + times + "造成 " + damage + " 点伤害"
+                          : "连续攻击 " + hits + " 次，每次随机选择一个存活敌人造成 " + damage +
+                                " 点伤害";
+        }
+        const bool all = v.target == Target::AllEnemies;
+        if (!full)
+        {
+            const auto target = all ? "全体各" : "单体";
+            return std::string(target) + (v.hits > 1 ? "连续 " + hits + " 次，每次 " : " ") +
+                   damage + " 点伤害";
+        }
+        return times + (all ? "对所有敌人各造成 " : "对单体造成 ") + damage + " 点伤害";
     }
     std::string operator()(Draw v) const
     {
@@ -77,25 +133,35 @@ struct Describe
     }
     std::string operator()(Heal v) const
     {
-        return "回复 " + to_string(v.amount) + " 生命";
+        return std::string(full ? "自身恢复 " : "恢复 ") + to_string(v.amount) + " 点生命值";
     }
     std::string operator()(Shield v) const
     {
-        return "抵挡 " + to_string(v.count) + " 次伤害";
+        return full ? "自身获得 " + to_string(v.count) + " 层护盾，每层抵挡一次伤害"
+                    : "获得 " + to_string(v.count) + " 层护盾";
     }
     std::string operator()(GainEnergy v) const
     {
-        return std::string{v.isTeam ? "全队" : "自身"} + "能量 +" + to_string(v.amount);
+        const auto who = v.isTeam ? (full ? "全队存活角色各" : "全队各") : (full ? "自身" : "");
+        return std::string(who) + "恢复 " + to_string(v.amount) + " 点能量";
     }
     std::string operator()(Drain v) const
     {
-        return "第 " + to_string(v.attackIndex + 1) + " 步吸血";
+        const auto attack = attackName(card, v.attackIndex);
+        if (!full)
+        {
+            return attack + "实际伤害等量回血";
+        }
+        return "自身恢复等同于" + attack + "实际伤害总和的生命值";
     }
     std::string operator()(KillReward v) const
     {
-        return "第 " + to_string(v.attackIndex + 1) + " 步击杀回 " + to_string(v.amount) + " 费";
+        const auto attack = attackName(card, v.attackIndex);
+        const auto prefix = !full && attack == "本次攻击" ? std::string{} : attack;
+        return prefix + "击杀敌人后，" + (*this)(GainEnergy{v.amount});
     }
 };
+} // namespace
 
 bool targeted(const CardDefinition& definition)
 {
@@ -109,31 +175,48 @@ bool targeted(const CardDefinition& definition)
 
 namespace
 {
-std::string requirement(const StepRule& rule, bool expanded)
+std::string requirement(const CardDefinition& card, const StepRule& rule, bool full)
 {
-    const auto source = expanded ? "第 " + to_string(rule.from + 1) + " 步" : std::string{};
     switch (rule.condition)
     {
         case Condition::Always:
             return {};
         case Condition::Applied:
-            return source + "生效后";
+            return "关联效果生效后";
         case Condition::Damaged:
-            return source + (expanded ? "造成实际伤害后" : "扣血后");
         case Condition::Killed:
-            return source + "击杀后";
+        {
+            const auto attack = attackName(card, rule.from);
+            const auto prefix = !full && attack == "本次攻击" ? std::string{} : attack;
+            return prefix + (rule.condition == Condition::Damaged ? "造成伤害后" : "击杀敌人后");
+        }
         case Condition::TargetLost:
-            return source + "目标失效时";
+            return "目标失效时";
         case Condition::Drawn:
-            return source + "抽到牌后";
+            return "抽到牌后";
         case Condition::Restored:
-            return source + "回血后";
+            return "实际恢复生命值后";
         case Condition::Wounded:
-            return expanded ? "自身生命未满时" : "受伤时";
+            return full ? "自身生命值未满时" : "生命值未满时";
         case Condition::Shielded:
-            return expanded ? "自身有护盾时" : "有盾时";
+            return full ? "自身有护盾时" : "有护盾时";
     }
     return {};
+}
+
+bool once(const CardDefinition& card, std::size_t index)
+{
+    if (const auto* reward = std::get_if<KillReward>(&card.steps[index]))
+    {
+        return multiple(card, reward->attackIndex);
+    }
+    if (card.rules.empty())
+    {
+        return false;
+    }
+    const auto& rule = card.rules[index];
+    return (rule.condition == Condition::Damaged || rule.condition == Condition::Killed) &&
+           multiple(card, rule.from);
 }
 
 std::string icon(const CardDefinition& card)
@@ -155,10 +238,15 @@ std::string icon(const CardDefinition& card)
 
 std::string stepText(const CardDefinition& card, std::size_t index, bool expanded)
 {
-    const auto body = std::visit(Describe{}, card.steps[index]);
+    const auto body = std::visit(Describe{card, expanded}, card.steps[index]);
     const auto prefix =
-        card.rules.empty() ? std::string{} : requirement(card.rules[index], expanded);
-    return prefix.empty() ? body : prefix + (expanded ? "，" : " ") + body;
+        card.rules.empty() ? std::string{} : requirement(card, card.rules[index], expanded);
+    auto line = prefix.empty() ? body : prefix + "，" + body;
+    if (once(card, index))
+    {
+        line += expanded ? "。每次出牌最多触发一次" : "（限一次）";
+    }
+    return expanded ? line + "。" : line;
 }
 
 void illustration(Screen& screen, Rect rect, const CardDefinition& card)
@@ -181,12 +269,26 @@ void summary(Screen& s, const CardDefinition& def, int x, int y)
     // 分行排版，长条件只缩小本行。完整步骤和每步的执行阶段可在详情中查看。
     constexpr std::size_t kRows = 5;
     const auto count = std::min(kRows, def.steps.size());
-    const int h = std::min(30, 100 / static_cast<int>(count));
+    const int h = 100 / static_cast<int>(count);
     y += (100 - h * static_cast<int>(count)) / 2;
+    bool deferred = false;
     for (std::size_t i = 0; i < count; ++i)
     {
         auto line = i + 1 == kRows && def.steps.size() > kRows ? "…" : stepText(def, i, false);
-        text(s, {x, y, 184, h}, std::move(line), 19, kInk);
+        const bool delayed = std::holds_alternative<Attack>(def.steps[i]) ||
+                             (!def.rules.empty() && def.rules[i].timing == StepTiming::Delayed);
+        if (i == 0 || (delayed && !deferred))
+        {
+            line = (delayed ? "结算  " : "即时  ") + line;
+        }
+        deferred |= delayed;
+        // 两行能容纳完整短句时，按语义换行，避免把能量、次数和数值拆开。
+        const auto comma = line.find("，");
+        if (count <= 2 && comma != std::string::npos)
+        {
+            line.replace(comma, std::string_view("，").size(), "\n");
+        }
+        text(s, {x, y, 184, h}, std::move(line), 17, deferred ? kInk : 0x075749);
         y += h;
     }
 }
@@ -203,8 +305,8 @@ void Game::drawCard(Screen& s, DefinitionId id, int x, int y, bool active) const
     }
     panel(s, {x, y, 204, 247}, kPaper, active ? kWhite : tint);
     illustration(s, {x + 6, y + 6, 192, 96}, def);
-    panel(s, {x + 10, y + 10, 37, 37}, tint, kInk);
-    text(s, {x + 10, y + 9, 37, 37}, to_string(def.cost), 24, kInk);
+    panel(s, {x + 10, y + 10, 124, 28}, tint, kInk);
+    text(s, {x + 10, y + 9, 124, 28}, "消耗 " + to_string(def.cost) + " 点能量", 16, kInk);
     if (def.exhaust || def.kind != ActionKind::Card)
     {
         const auto type = def.kind == ActionKind::Potion  ? "药水"

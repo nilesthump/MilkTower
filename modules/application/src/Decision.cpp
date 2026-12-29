@@ -1,5 +1,7 @@
 #include "Decision.hpp"
 
+#include "milk/application/Economy.hpp"
+#include "milk/application/Run.hpp"
 #include "milk/core/BattleTypes.hpp"
 
 #include <algorithm>
@@ -86,6 +88,7 @@ bool validChoices(const std::vector<NodeOption>& options, const RunSetup& setup)
     {
         if (!option.id || option.name.empty() || !ids.insert(option.id).second ||
             option.price < 0 || option.gold < 0 || option.heal < 0 ||
+            (setup.economy.enabled && option.owner == ResourceOwner::Team) ||
             (option.owner != ResourceOwner::Personal && option.owner != ResourceOwner::Team) ||
             option.minCharacters == 0 || option.minParticipants == 0 ||
             (option.card &&
@@ -101,7 +104,8 @@ bool validChoices(const std::vector<NodeOption>& options, const RunSetup& setup)
 
 bool validOptions(const Node& node, const RunSetup& setup)
 {
-    if (!decision::validFlow(node))
+    if (!decision::validFlow(node) ||
+        (setup.economy.enabled && node.refresh.owner == ResourceOwner::Team))
     {
         return false;
     }
@@ -232,6 +236,25 @@ bool decision::prepare(RunSetup& setup)
     {
         return false;
     }
+    // 准备阶段可省略预选，建局后始终保存逐战位的最终流派 ID。
+    if (setup.economy.enabled && setup.styles.empty() && !setup.loadouts.empty())
+    {
+        std::vector<std::uint32_t> selected;
+        for (std::size_t seat = 0; seat < setup.seats; ++seat)
+        {
+            const auto* kit = selectedLoadout(setup, seat);
+            if (!kit)
+            {
+                return false;
+            }
+            selected.push_back(kit->id);
+        }
+        setup.styles = std::move(selected);
+    }
+    if (!validateStyles(setup))
+    {
+        return false;
+    }
     const std::set<std::size_t> unique(setup.avatars.begin(), setup.avatars.end());
     return (mode.allowDuplicates || unique.size() == setup.seats) &&
            std::ranges::all_of(setup.nodes,
@@ -250,7 +273,7 @@ bool Run::canVote(std::size_t seat) const
     const auto& player = state(seat);
     if (player.phase == RunPhase::Map)
     {
-        return weight(mSetup.mode.route, mSetup, seat) > 0;
+        return !hasOverflow() && weight(mSetup.mode.route, mSetup, seat) > 0;
     }
     if (player.phase != RunPhase::Shop && player.phase != RunPhase::Story)
     {
@@ -384,6 +407,10 @@ bool Run::resolveOptions(const Node& node)
         {
             return false;
         }
+        if (economy().enabled)
+        {
+            continue;
+        }
         if (item->owner == ResourceOwner::Team)
         {
             if (purchase)
@@ -404,11 +431,15 @@ bool Run::resolveOptions(const Node& node)
     std::optional<Node> continuation;
     if (next.value_or(0) != 0)
     {
-        continuation = decision::continuation(node, *next, mStates, controllers());
+        continuation = decision::continuation(node, *next, mStates, mSetup);
         if (!continuation)
         {
             return false;
         }
+    }
+    if (economy().enabled && !settleEconomy(node, shared))
+    {
+        return false;
     }
     mTeamGold = static_cast<int>(mTeamGold - teamCost + teamGain);
     for (std::size_t i = 0; i < seats(); ++i)
@@ -419,7 +450,7 @@ bool Run::resolveOptions(const Node& node)
         {
             continue;
         }
-        if (item->owner == ResourceOwner::Personal)
+        if (!economy().enabled && item->owner == ResourceOwner::Personal)
         {
             player.gold = player.gold - item->price + item->gold;
         }
@@ -442,6 +473,92 @@ bool Run::resolveOptions(const Node& node)
     else
     {
         returnToMap(node);
+    }
+    return true;
+}
+
+std::vector<std::int64_t> orderTotals(const Run& run)
+{
+    std::vector<std::int64_t> totals(run.wallets().size());
+    const auto& current = run.state();
+    if (!run.economy().enabled ||
+        (current.phase != RunPhase::Shop && current.phase != RunPhase::Story))
+    {
+        return totals;
+    }
+    const auto& node = *run.findNode(current.path.back());
+    if (!node.decision)
+    {
+        for (std::size_t i = 0; i < run.seats(); ++i)
+        {
+            if (const auto* item = optionFor(node, run.state(i).option.value_or(0)))
+            {
+                totals[run.playerId(i)] += item->price;
+            }
+        }
+    }
+    return totals;
+}
+
+bool Run::settleEconomy(const Node& node, std::optional<std::uint32_t> shared)
+{
+    // 独立选购按战位收费，剧情表决由投中该选项的最小稳定玩家编号赞助一次。
+    // 共享选项的牌与治疗仍按角色发放，同一笔金币收益只对每个玩家发一次。
+    auto costs = orderTotals(*this);
+    std::vector<std::int64_t> gains(mWallets.size());
+    std::set<std::pair<std::size_t, std::uint32_t>> paid;
+    std::optional<std::size_t> sponsor;
+    for (std::size_t seat = 0; seat < seats(); ++seat)
+    {
+        const auto player = playerId(seat);
+        const auto choice = shared ? *shared : *state(seat).option;
+        const auto* item = optionFor(node, choice);
+        if (!item)
+        {
+            continue;
+        }
+        if (item->owner != ResourceOwner::Personal || item->price < 0 || item->gold < 0)
+        {
+            return false;
+        }
+        if (paid.emplace(player, choice).second)
+        {
+            gains[player] += item->gold;
+        }
+        if (shared && canVote(seat) && state(seat).option == shared && state(seat).confirmed &&
+            (!sponsor || player < *sponsor))
+        {
+            sponsor = player;
+        }
+    }
+    if (shared && *shared)
+    {
+        const auto* item = optionFor(node, *shared);
+        if (!sponsor || !item)
+        {
+            return false;
+        }
+        costs[*sponsor] = item->price;
+    }
+    for (std::size_t i = 0; i < mWallets.size(); ++i)
+    {
+        if (costs[i] > mWallets[i] ||
+            gains[i] > std::numeric_limits<int>::max() - (mWallets[i] - costs[i]))
+        {
+            return false;
+        }
+    }
+    const auto reason = node.kind == NodeKind::Shop ? GoldReason::Purchase : GoldReason::Story;
+    for (std::size_t i = 0; i < mWallets.size(); ++i)
+    {
+        if (costs[i])
+        {
+            changeGold(i, -static_cast<int>(costs[i]), reason);
+        }
+        if (gains[i])
+        {
+            changeGold(i, static_cast<int>(gains[i]), reason);
+        }
     }
     return true;
 }
@@ -488,6 +605,19 @@ bool Run::transfer(std::size_t actor,
     const auto& policy = mSetup.mode.transfers;
     const bool between = from == ResourceOwner::Personal && to == ResourceOwner::Personal &&
                          actor != recipient && policy.betweenCharacters;
+    if (economy().enabled)
+    {
+        const auto source = playerId(actor);
+        const auto target = playerId(recipient);
+        if (!between || source == target || mWallets[source] < amount ||
+            mWallets[target] > std::numeric_limits<int>::max() - amount)
+        {
+            return false;
+        }
+        changeGold(source, -amount, GoldReason::Transfer);
+        changeGold(target, amount, GoldReason::Transfer);
+        return true;
+    }
     const bool deposit = from == ResourceOwner::Personal && to == ResourceOwner::Team &&
                          actor == recipient && policy.deposit;
     const bool withdraw = from == ResourceOwner::Team && to == ResourceOwner::Personal &&

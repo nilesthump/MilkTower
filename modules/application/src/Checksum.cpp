@@ -19,6 +19,10 @@ namespace
 class Checksum
 {
 public:
+    explicit Checksum(bool extended)
+        : mExtended(extended)
+    {
+    }
     template <typename... T>
     void fields(const T&... values)
     {
@@ -282,6 +286,10 @@ private:
     void write(const battle::Enemy& enemy)
     {
         fields(enemy.id, enemy.body, enemy.attack);
+        if (mExtended)
+        {
+            fields(enemy.species, enemy.rainShield);
+        }
     }
 
     void write(const battle::BattleCard& card)
@@ -305,6 +313,11 @@ private:
                player.routeVote,
                player.option,
                player.confirmed);
+        if (mExtended)
+        {
+            const auto& inv = player.inventory;
+            fields(inv.weapon, inv.bag, inv.treasures, inv.removed);
+        }
     }
 
     void write(const battle::Character& hero)
@@ -321,6 +334,10 @@ private:
                hero.handSize,
                hero.shuffleState,
                hero.exhausted);
+        if (mExtended)
+        {
+            fields(hero.attackBonus);
+        }
     }
 
     void write(const battle::StepResult& step)
@@ -353,12 +370,27 @@ private:
                state.window);
     }
 
+    bool mExtended;
     std::uint64_t mValue = 14695981039346656037ULL;
 };
 
 std::uint64_t checksumRun(const Run& run, bool includeTargetState)
 {
-    Checksum sum;
+    const bool extended = run.economy().enabled || run.world().floors > 1;
+    Checksum sum(extended);
+    if (extended)
+    {
+        sum.fields(run.floor(),
+                   run.completed(),
+                   run.styles(),
+                   run.wallets(),
+                   run.playerIds(),
+                   run.ledger().size());
+        for (const auto& entry : run.ledger())
+        {
+            sum.fields(entry.player, entry.amount, entry.balance, entry.reason);
+        }
+    }
     sum.fields(run.seats(),
                run.generation(),
                run.nodes(),
@@ -387,7 +419,28 @@ std::uint64_t checksumRun(const Run& run, bool includeTargetState)
 
 std::uint64_t rulesChecksum(const RunSetup& setup)
 {
-    Checksum sum;
+    const auto& e = setup.economy;
+    const auto& w = setup.world;
+    const bool extended = e.enabled || w.floors > 1;
+    Checksum sum(extended);
+    if (extended)
+    {
+        sum.fields(e.enabled, e.battleGold, e.bossGold, e.removePrice, e.capacity);
+        sum.fields(w.floors,
+                   w.bossFloors,
+                   w.treasureWeight,
+                   w.storyWeight,
+                   w.shopWeight,
+                   w.healthGrowth,
+                   w.attackGrowth,
+                   w.bossHealthGrowth,
+                   w.bossAttackGrowth,
+                   w.rainSteps,
+                   w.rainHeal,
+                   w.wetlands,
+                   w.mushrooms,
+                   w.bats);
+    }
     sum.fields(setup.cards,
                setup.deck,
                setup.nodes,
@@ -404,6 +457,10 @@ std::uint64_t rulesChecksum(const RunSetup& setup)
         sum.fields(setup.loadouts.size());
         for (const auto& loadout : setup.loadouts)
         {
+            if (extended)
+            {
+                sum.fields(loadout.id, loadout.avatar, loadout.bonusGold);
+            }
             sum.fields(loadout.name, loadout.style, loadout.deck, loadout.rewards);
         }
     }

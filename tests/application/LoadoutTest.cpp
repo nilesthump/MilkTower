@@ -57,7 +57,17 @@ TEST_F(HeroDeck, FiveDifferentKitsUseAvatarInsteadOfSeatOrOwner)
         const auto avatar = mSetup.avatars[seat];
         const auto& kit = mSetup.loadouts[avatar];
         EXPECT_TRUE(names.insert(kit.name).second);
-        EXPECT_EQ(kit.deck.size(), 10U);
+        EXPECT_EQ(kit.deck.size(), 25U);
+        EXPECT_EQ(run.styles()[seat], kit.id);
+        EXPECT_EQ(kit.avatar, avatar);
+        EXPECT_EQ(std::ranges::count_if(kit.deck,
+                                        [](DefinitionId id)
+                                        {
+                                            return id >= DefinitionId{400};
+                                        }),
+                  15);
+        const auto key = static_cast<std::uint32_t>(avatar == 4 ? 441 : 402 + 10 * avatar);
+        EXPECT_EQ(std::ranges::count(kit.deck, DefinitionId{key}), 6);
         const auto& deck = run.state(seat).deck;
         EXPECT_TRUE(std::ranges::equal(deck, kit.deck, {}, &BattleCard::definition));
         for (const auto& card : deck)
@@ -80,7 +90,10 @@ TEST_F(HeroDeck, FiveDifferentKitsUseAvatarInsteadOfSeatOrOwner)
     EXPECT_EQ(runChecksum(*restored), runChecksum(run));
     auto wrong = mSetup;
     std::swap(wrong.loadouts[0], wrong.loadouts[1]);
-    EXPECT_FALSE(RunArchive::restore(wrong, snapshot));
+    auto reordered = RunArchive::restore(wrong, snapshot);
+    ASSERT_TRUE(reordered);
+    EXPECT_EQ(reordered->styles(), run.styles());
+    EXPECT_EQ(reordered->wallets(), run.wallets());
     wrong.loadouts.pop_back();
     EXPECT_FALSE(RunArchive::restore(wrong, snapshot));
 }
@@ -100,6 +113,56 @@ TEST_F(HeroDeck, DuplicateAvatarReceivesIndependentInstancesAndKeepsItsPool)
         EXPECT_EQ(left[i].definition, kit.deck[i]);
         EXPECT_NE(left[i].id, right[i].id);
     }
+}
+
+TEST_F(HeroDeck, FiveOpeningCardsAndTwentyRemainInThePile)
+{
+    for (std::size_t avatar = 0; avatar < 5; ++avatar)
+    {
+        mSetup.avatars = {avatar};
+        auto run = std::get<Tower>(Tower::create(mSetup));
+        ASSERT_TRUE(run.enter(12));
+        const auto& hero = run.battleState()->characters.front();
+        EXPECT_EQ(hero.hand.size(), 5U);
+        EXPECT_EQ(hero.drawPile.size(), 20U);
+    }
+}
+
+TEST_F(HeroDeck, SelectedStyleControlsDeckIncomeAndRewardPoolIndependentlyOfOrdering)
+{
+    auto alternate = mSetup.loadouts.front();
+    alternate.id = 201;
+    alternate.name = "水面余波";
+    alternate.bonusGold = 0;
+    alternate.deck.assign(25, DefinitionId{2});
+    alternate.rewards = {DefinitionId{402}};
+    mSetup.loadouts.insert(mSetup.loadouts.begin(), alternate);
+    mSetup.avatars = {0};
+    auto defaultRun = std::get<Tower>(Tower::create(mSetup));
+    ASSERT_EQ(defaultRun.loadout(0)->id, 101U);
+    EXPECT_EQ(defaultRun.balance(0), 25);
+    mSetup.styles = {201};
+    mSetup.energy = 5;
+    auto run = std::get<Tower>(Tower::create(mSetup));
+    EXPECT_EQ(run.balance(0), 20);
+    ASSERT_TRUE(run.enter(12));
+    for (int step = 0; step < 5 && run.state().phase == RunPhase::Battle; ++step)
+    {
+        const auto& actor = run.battleState()->characters.front();
+        ASSERT_FALSE(actor.hand.empty());
+        ASSERT_TRUE(run.submit(Play{actor.id, actor.hand.front().id, EnemyId{1}}).accepted);
+    }
+    EXPECT_EQ(run.state().rewards, (std::vector{DefinitionId{402}}));
+    ASSERT_TRUE(run.reward(DefinitionId{402}));
+    EXPECT_EQ(run.state().deck.size(), 26U);
+    auto snapshot = RunArchive::capture(run);
+    ASSERT_TRUE(RunArchive::restore(mSetup, snapshot));
+    mSetup.styles = {102};
+    EXPECT_FALSE(std::holds_alternative<Tower>(Tower::create(mSetup)));
+    mSetup.styles = {101};
+    mSetup.loadouts.front().id = 101;
+    EXPECT_FALSE(std::holds_alternative<Tower>(Tower::create(mSetup)));
+    EXPECT_FALSE(RunArchive::restore(mSetup, snapshot));
 }
 
 TEST_F(HeroDeck, PersonalRewardsAreDistinctAndSurviveRestore)
@@ -177,6 +240,10 @@ TEST_F(HeroDeck, RejectsInvalidNamesAndRewardsInReceivedContent)
                                       std::filesystem::temp_directory_path()));
     };
     reject("星夜巡守", "  ");
+    reject("\"bonusGold\": 5", "\"bonusGold\": -1");
+    reject("\"id\": 101", "\"id\": 102");
+    reject("\"deck\": [401, 401,", "\"deck\": [401,");
+    reject("\"capacity\": 3", "\"capacity\": 0");
     reject("\"rewards\": [401", "\"rewards\": [402");
     reject("\"deck\": [441", "\"deck\": [999999");
     reject("\"style\":", "\"foreign\":");

@@ -664,8 +664,8 @@ TEST(Stage, ShippedTowerLoadsEveryModeAndEncounterDeclaration)
     ASSERT_FALSE(loader.reload(root / "cards"));
     auto setup = std::get<RunSetup>(game::loadTower(root / "tower.json", *loader.current()));
     EXPECT_TRUE(setup.mode.transfers.betweenCharacters);
-    EXPECT_TRUE(setup.mode.transfers.deposit);
-    EXPECT_TRUE(setup.mode.transfers.withdraw);
+    EXPECT_FALSE(setup.mode.transfers.deposit);
+    EXPECT_FALSE(setup.mode.transfers.withdraw);
     EXPECT_EQ(setup.mode.maxCharacters, 5U);
     EXPECT_EQ(setup.mode.maxParticipants, 2U);
     EXPECT_EQ(setup.stage.floors.size(), 5U);

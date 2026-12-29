@@ -23,7 +23,8 @@ namespace
 void drawSummary(Screen& s,
                  const application::RunState& state,
                  const std::vector<std::size_t>& avatars,
-                 bool online)
+                 bool online,
+                 std::size_t floor)
 {
     const bool won = state.phase == RunPhase::Victory;
     text(s, {112, 111, 1056, 86}, won ? "登顶成功" : "远征失败", 57, won ? kGold : kRose);
@@ -45,8 +46,8 @@ void drawSummary(Screen& s,
     }
     text(s,
          {64, 459, 1152, 55},
-         "抵达第 " + to_string(state.path.size()) + " 层     ·     牌组 " +
-             to_string(state.deck.size()) + " 张",
+         "抵达第 " + to_string(floor) + " 层     ·     牌组 " + to_string(state.deck.size()) +
+             " 张",
          27);
     button(s, {481, 559, 318, 72}, online ? "返回单机" : "再来一局", Action::NewRun, kGold);
 }
@@ -129,7 +130,14 @@ void pileHeader(Screen& s, Action view, std::size_t count)
 void Game::drawReward(Screen& s) const
 {
     const auto& rewards = localState().rewards;
-    text(s, {99, 127, 1082, 56}, "战斗胜利", 46, kGold);
+    const auto boss = mRun.findNode(localState().path.back())->kind == application::NodeKind::Boss;
+    auto title = std::string("战斗胜利");
+    if (mRun.economy().enabled)
+    {
+        title += "   每位玩家 +" +
+                 to_string(boss ? mRun.economy().bossGold : mRun.economy().battleGold) + " 金";
+    }
+    text(s, {99, 127, 1082, 56}, title, 43, kGold);
     if (mRun.seats() > 1 && (mWaiting || mRun.rewarded(mSeat)))
     {
         sprite(s, {529, 199, 222, 222}, kHeroes[mHeroIndex].sprite);
@@ -166,20 +174,22 @@ void Game::inspectCard(Screen& s, battle::DefinitionId id) const
     const auto accent = kDeckTints[mHeroIndex];
     text(s,
          {150, 65, 980, 65},
-         mNames.at(def.id) + "    ·    " + to_string(def.cost) + " 费",
+         mNames.at(def.id) + "    ·    消耗 " + to_string(def.cost) + " 点能量",
          34,
          accent);
     panel(s, {105, 153, 500, 260}, kInk, accent);
     illustration(s, {115, 163, 480, 240}, def);
-    const auto policy = def.targetLoss == battle::TargetLoss::Retarget ? "目标失效时改选存活目标"
-                        : def.targetLoss == battle::TargetLoss::Consume
-                            ? "目标失效时不返还"
-                            : "目标失效且未生效时返还牌与费用";
+    const auto policy =
+        def.targetLoss == battle::TargetLoss::Retarget
+            ? "目标失效时改选首个存活敌人。若没有目标且卡牌尚未生效，返还卡牌和消耗的能量。"
+        : def.targetLoss == battle::TargetLoss::Consume
+            ? "目标失效时不返还卡牌和消耗的能量。"
+            : "若目标失效且卡牌尚未生效，返还卡牌和消耗的能量。";
     if (targeted(def))
     {
-        text(s, {103, 421, 504, 42}, policy, 21, kLilac);
+        text(s, {103, 416, 504, 58}, policy, 19, kLilac);
     }
-    text(s, {103, 470, 504, 38}, "行动优先级  " + to_string(def.priority), 20, kGold);
+    text(s, {103, 478, 504, 38}, "行动优先级  " + to_string(def.priority), 20, kGold);
     // 从卡头推导时序，跨页也保留首个延迟步骤后的结算状态。
     bool deferred = false;
     const auto first = page * kPageSize;
@@ -197,8 +207,8 @@ void Game::inspectCard(Screen& s, battle::DefinitionId id) const
         box(s, {633, y, 540, 64}, kBlue);
         const auto tint = deferred ? kGold : kMint;
         box(s, {633, y, 4, 64}, tint);
-        text(s, {641, y, 98, 64}, to_string(i + 1) + (deferred ? "  结算" : "  即时"), 19, tint);
-        text(s, {747, y, 410, 64}, stepText(def, i, true), 23);
+        text(s, {641, y, 64, 64}, deferred ? "结算" : "即时", 19, tint);
+        text(s, {709, y, 456, 64}, stepText(def, i, true), 20);
     }
     pages(s, page, def.steps.size(), 290);
     if (def.exhaust || def.kind != battle::ActionKind::Card)
@@ -237,6 +247,12 @@ void Game::drawOverlay(Screen& s) const
     s.buttons.clear();
     s.hand.clear();
     box(s, {0, 0, 1280, 720}, kInk, 234);
+    if (mOverlay == Action::Inventory || mOverlay == Action::Treasures ||
+        mOverlay == Action::RemoveCard || mOverlay == Action::GearShop)
+    {
+        drawEquipment(s);
+        return;
+    }
     if (mOverlay == Action::Wallet)
     {
         drawWallet(s);
@@ -334,6 +350,12 @@ Screen Game::battleFrame() const
 Screen Game::buildScreen(bool playback) const
 {
     Screen s;
+    s.exitRequested = mExit;
+    if (mPageState != Page::Playing && !inLobby())
+    {
+        drawPreparation(s);
+        return s;
+    }
     if (inLobby())
     {
         drawLan(s);
@@ -371,7 +393,11 @@ Screen Game::buildScreen(bool playback) const
         case RunPhase::Victory:
         case RunPhase::Defeat:
             s.ambience = state.phase == RunPhase::Victory ? Ambience::Victory : Ambience::Defeat;
-            drawSummary(s, state, mAvatars, online());
+            drawSummary(s,
+                        state,
+                        mAvatars,
+                        online(),
+                        mRun.economy().enabled ? mRun.floor() : state.path.size());
             break;
     }
     if (!playback && mRun.seats() > 1 && state.phase != RunPhase::Victory &&

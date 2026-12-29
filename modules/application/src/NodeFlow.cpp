@@ -1,6 +1,7 @@
 #include "Decision.hpp"
 #include "Stage.hpp"
 
+#include "milk/application/Economy.hpp"
 #include "milk/application/Run.hpp"
 #include "milk/core/Random.hpp"
 
@@ -80,7 +81,7 @@ bool decision::validFlow(const Node& node)
 std::optional<Node> decision::continuation(const Node& current,
                                            std::uint32_t next,
                                            const std::vector<RunState>& states,
-                                           const std::vector<std::size_t>& owners)
+                                           const RunSetup& setup)
 {
     const auto it = std::ranges::find(current.branches, next, &StoryStep::id);
     if (current.kind != NodeKind::Story || it == current.branches.end() ||
@@ -95,7 +96,7 @@ std::optional<Node> decision::continuation(const Node& current,
     candidate.storyStep = next;
     candidate.offerCount = 0;
     candidate.revealed = false;
-    if (!stage::reveal(candidate, states, owners))
+    if (!stage::reveal(candidate, states, setup.controllers, setup))
     {
         return std::nullopt;
     }
@@ -111,8 +112,12 @@ bool Run::canRefresh(std::size_t actor) const
     }
     const auto& node = *findNode(state().path.back());
     const auto& policy = node.refresh;
-    const auto balance = policy.owner == ResourceOwner::Team ? mTeamGold : state(actor).gold;
-    return node.refreshCount < policy.limit && policy.price > 0 && balance >= policy.price &&
+    if (economy().enabled && policy.owner != ResourceOwner::Personal)
+    {
+        return false;
+    }
+    const auto funds = policy.owner == ResourceOwner::Team ? mTeamGold : balance(actor);
+    return node.refreshCount < policy.limit && policy.price > 0 && funds >= policy.price &&
            !node.options.empty() && node.offerPool.size() > node.options.size();
 }
 
@@ -139,8 +144,15 @@ bool Run::refresh(std::size_t actor)
         std::swap(offers[size - 1], offers[size]);
     }
     offers.resize(size);
-    auto& balance = node.refresh.owner == ResourceOwner::Team ? mTeamGold : mStates[actor].gold;
-    balance -= node.refresh.price;
+    if (economy().enabled)
+    {
+        changeGold(playerId(actor), -node.refresh.price, GoldReason::Refresh);
+    }
+    else
+    {
+        auto& funds = node.refresh.owner == ResourceOwner::Team ? mTeamGold : mStates[actor].gold;
+        funds -= node.refresh.price;
+    }
     ++node.refreshCount;
     node.encounterState = cursor;
     node.options = std::move(offers);

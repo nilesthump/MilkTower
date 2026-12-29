@@ -1,5 +1,7 @@
 #pragma once
 
+#include "milk/application/Economy.hpp"
+#include "milk/application/World.hpp"
 #include "milk/core/Battle.hpp"
 #include "milk/core/BattleTypes.hpp"
 
@@ -30,7 +32,8 @@ enum class NodeKind
     Rest,
     Boss,
     Shop,
-    Story
+    Story,
+    Treasure
 };
 
 enum class VoteUnit
@@ -205,6 +208,9 @@ struct Loadout
     std::string style;
     std::vector<battle::DefinitionId> deck;
     std::vector<battle::DefinitionId> rewards;
+    std::uint32_t id = 0;
+    std::size_t avatar = 0;
+    int bonusGold = 0;
 };
 
 struct RunSetup
@@ -225,6 +231,11 @@ struct RunSetup
     std::vector<std::size_t> avatars{};
     /// 为空时沿用旧地图的通用起始牌组和全目录奖励池。
     std::vector<Loadout> loadouts{};
+    EconomyRules economy{};
+    std::vector<std::uint32_t> styles{};
+    WorldRules world{};
+    std::uint32_t floor = 1;
+    std::vector<Node> templateNodes{};
 };
 
 enum class RunPhase
@@ -256,6 +267,7 @@ struct RunState
     std::optional<NodeId> routeVote{};
     std::optional<std::uint32_t> option{};
     bool confirmed = false;
+    Inventory inventory{};
 };
 
 /// 单机或房主的逻辑线程独占。查询只借用到下一次操作，失败的选路与领奖不改变状态。
@@ -292,6 +304,31 @@ public:
     /// 当前奖励阶段该战位是否已经确认。非法战位和非奖励阶段返回 false。
     [[nodiscard]] bool rewarded(std::size_t seat) const;
 
+    [[nodiscard]] const EconomyRules& economy() const;
+    [[nodiscard]] const std::vector<int>& wallets() const;
+    [[nodiscard]] int balance(std::size_t seat) const;
+    [[nodiscard]] const Loadout* loadout(std::size_t seat) const;
+    [[nodiscard]] const std::vector<std::uint32_t>& styles() const;
+    /// 武器独立报价。商店中无人确认时，每个战位可即时买入一件。
+    [[nodiscard]] GearOffer gearOffer(std::size_t seat, std::uint32_t definition) const;
+    [[nodiscard]] bool buyGear(std::size_t seat, std::uint32_t definition);
+    [[nodiscard]] bool equip(std::size_t seat, std::uint32_t item);
+    [[nodiscard]] bool discardGear(std::size_t seat, std::uint32_t item);
+    [[nodiscard]] bool removeCard(std::size_t seat, battle::CardId id);
+    [[nodiscard]] bool hasOverflow() const;
+    [[nodiscard]] bool validEconomy() const;
+    [[nodiscard]] int attackBonus(std::size_t seat) const;
+    [[nodiscard]] int openingShields(std::size_t seat) const;
+    [[nodiscard]] int openingEnergy(std::size_t seat) const;
+    [[nodiscard]] const std::vector<GoldChange>& ledger() const;
+    [[nodiscard]] const std::vector<std::size_t>& playerIds() const;
+    [[nodiscard]] std::size_t playerId(std::size_t seat) const;
+    [[nodiscard]] bool bindPlayers(std::vector<std::size_t> ids);
+    // 供会话在未确认阵容时持有。没有节点、牌组、钱包或随机抽取，不写入存档。
+    static Run unstarted();
+    [[nodiscard]] const WorldRules& world() const;
+    [[nodiscard]] std::uint32_t floor() const;
+    [[nodiscard]] std::uint64_t completed() const;
     [[nodiscard]] std::size_t seats() const;
     [[nodiscard]] const std::vector<std::size_t>& controllers() const;
     [[nodiscard]] const std::vector<std::size_t>& avatars() const;
@@ -319,6 +356,15 @@ private:
     void addCard(std::size_t seat, battle::DefinitionId definition);
     [[nodiscard]] bool resolveOptions(const Node& node);
 
+    void initEconomy();
+    void victoryIncome(bool boss);
+    void grantTreasure(const Node& node);
+    bool settleEconomy(const Node& node, std::optional<std::uint32_t> shared);
+    std::vector<int> mWallets{};
+    void changeGold(std::size_t player, int amount, GoldReason reason);
+    std::vector<GoldChange> mLedger{};
+    std::vector<std::size_t> mPlayerIds{};
+    std::uint64_t mCompleted = 0;
     RunSetup mSetup;
     GenerationReport mGeneration;
     std::vector<RunState> mStates;

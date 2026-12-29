@@ -111,6 +111,99 @@ protected:
             EXPECT_EQ(*guest.run().battleState(), *host.run().battleState());
         }
     }
+    void startCampaign(Game& host, Game& guest, unsigned size, bool invite)
+    {
+        press(host, Action::Lan);
+        press(host, Action::TeamSize, size);
+        press(host, Action::DraftNext);
+        press(guest, Action::Search);
+        pump(host,
+             guest,
+             [&]
+             {
+                 return !host.room().rooms().empty() && !guest.room().rooms().empty();
+             });
+        if (invite)
+        {
+            press(host, Action::Invite, 0);
+            pump(host,
+                 guest,
+                 [&]
+                 {
+                     return std::ranges::any_of(guest.room().rooms(), &ports::Endpoint::invited);
+                 });
+            EXPECT_EQ(guest.room().phase(), RoomPhase::Search);
+            const auto& rooms = guest.room().rooms();
+            press(guest,
+                  Action::Join,
+                  static_cast<unsigned>(std::ranges::find(rooms, true, &ports::Endpoint::invited) -
+                                        rooms.begin()));
+        }
+        else
+        {
+            press(guest, Action::Join);
+        }
+        pump(host,
+             guest,
+             [&]
+             {
+                 return guest.room().phase() == RoomPhase::Lobby;
+             });
+        ASSERT_EQ(host.room().draft().avatars.size(), size);
+        EXPECT_TRUE(host.run().ledger().empty());
+        EXPECT_TRUE(guest.run().state().deck.empty());
+        press(host, Action::DraftNext);
+        press(guest, Action::DraftNext);
+        press(guest, Action::Ready);
+        pump(host,
+             guest,
+             [&]
+             {
+                 return host.room().readyToStart();
+             });
+        press(host, Action::ChooseHero, 4);
+        pump(host,
+             guest,
+             [&]
+             {
+                 return !guest.room().readyToStart() && guest.room().draft().avatars[0] == 4;
+             });
+        ASSERT_FALSE(host.room().readyToStart());
+        press(host, Action::ChooseHero, 0);
+        pump(host,
+             guest,
+             [&]
+             {
+                 return guest.room().draft().avatars[0] == 0;
+             });
+        press(guest, Action::ChooseHero, 2);
+        pump(host,
+             guest,
+             [&]
+             {
+                 return guest.room().draft().avatars[1] == 2;
+             });
+        ASSERT_EQ(host.room().draft().styles, guest.room().draft().styles);
+        press(guest, Action::Ready);
+        pump(host,
+             guest,
+             [&]
+             {
+                 return host.room().readyToStart();
+             });
+        press(host, Action::Begin);
+        pump(host,
+             guest,
+             [&]
+             {
+                 return guest.room().phase() == RoomPhase::Active;
+             });
+        sync(host, guest);
+        ASSERT_EQ(host.run().seats(), size);
+        EXPECT_EQ(host.run().balance(0), 25);
+        EXPECT_EQ(host.run().balance(1), 24);
+        EXPECT_EQ(host.run().ledger().size(), 2U);
+    }
     void start(Game& host, Game& guest)
     {
         connect(host, guest);

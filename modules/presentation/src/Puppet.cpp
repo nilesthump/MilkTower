@@ -99,6 +99,11 @@ std::vector<Limb> pattern(std::string_view name)
               {88, 219, 232},
               {93, 223, 228}}}};
     }
+    if (name == "moth")
+    {
+        return {{Joint::Left, {109, 148}, {{37, 0, 103}, {180, 0, 103}, {270, 0, 108}}},
+                {Joint::Right, {191, 148}, {{37, 197, 300}, {180, 197, 300}, {270, 192, 300}}}};
+    }
     if (name == "bat")
     {
         return {
@@ -335,7 +340,7 @@ ax::Node* eyelids(ax::Sprite& body, std::string_view name)
 }
 } // namespace
 
-void Puppet::bind(ax::Sprite& sprite, std::string name)
+void Puppet::bind(ax::Sprite& sprite, std::string name, int hover)
 {
     mBody = &sprite;
     mName = std::move(name);
@@ -343,9 +348,8 @@ void Puppet::bind(ax::Sprite& sprite, std::string name)
     const auto dimensions = sprite.getContentSize();
     const float pixels = std::max(dimensions.width, dimensions.height) * mScale;
     mMotionScale = pixels < 140 ? pixels / 192.f : 1.f;
-    mBase = sprite.getPosition() - Vec2(0, sprite.getContentSize().height * mScale / 2);
-    sprite.setAnchorPoint({0.5f, 0});
-    sprite.setPosition(mBase);
+    mBase = sprite.getPosition();
+    mHover = static_cast<float>(hover);
     sprite.setCascadeColorEnabled(true);
     sprite.setCascadeOpacityEnabled(true);
     auto limbs = pattern(mName);
@@ -388,7 +392,7 @@ ax::Vec2 Puppet::center() const
 
 ax::Vec2 Puppet::foot() const
 {
-    return mBase;
+    return mBase - Vec2(0, mHover);
 }
 
 const std::string& Puppet::name() const
@@ -443,10 +447,10 @@ void Puppet::articulate(float clock, float breath, const Gesture& p)
     else if (mName == "cap")
     {
 
-        turn(Joint::Left, 9 * breath + 30 * lift, -4 * lift, 7 * lift);
-        turn(Joint::Right, -9 * breath - 34 * lift, 4 * lift, 7 * lift);
+        turn(Joint::Left, 30 * lift, -4 * lift, 7 * lift);
+        turn(Joint::Right, -34 * lift, 4 * lift, 7 * lift);
     }
-    else if (mName == "bat")
+    else if (mName == "bat" || mName == "moth")
     {
         const float flap = 34 * std::sin(14 * clock) + 11 * drive - 23 * p.fall;
         turn(Joint::Left, flap);
@@ -463,10 +467,11 @@ void Puppet::articulate(float clock, float breath, const Gesture& p)
 
 void Puppet::pose(float clock, const Gesture& p)
 {
-    const bool airborne = mName == "bat";
+    const bool airborne = mHover > 0;
     const bool heavy = mName == "king";
     const bool egg = mName == "egg";
-    const bool hero = !(airborne || heavy || mName == "cap");
+    const bool hero =
+        !(airborne || heavy || mName == "cap" || mName == "beetle" || mName == "lantern");
     const float direction = hero ? 1 : -1;
     const float breath = std::sin(clock * (heavy ? 3.2f : 4.05f));
     const float drop = std::clamp(p.fall * 1.65f, 0.f, 1.f);
@@ -476,24 +481,30 @@ void Puppet::pose(float clock, const Gesture& p)
     const float jump = heavy ? 26.f : (egg ? 83.f : (airborne ? -38.f : 47.f));
     const float hop = airborne ? 13 * std::sin(5 * clock) : 0;
     const float spin = egg ? 39.f : (heavy ? 6.f : 13.f);
-    float angle = breath * (egg ? 6 : 1.3f) + spin * push - 12 * p.recoil - 8 * p.cast;
+    float angle = (airborne ? breath * 1.3f : 0.f) + spin * push - 12 * p.recoil - 8 * p.cast;
     angle -= (airborne ? 142 : 72) * tumble;
     const float dx = distance * push - 39 * p.recoil + 30 * tumble;
     float dy = hop + jump * p.arc + 18 * p.cast + 8 * p.recoil;
     // 按重心补偿侧倒时的脚底支点，空中单位额外落向地面。
-    dy += tumble * (airborne ? -68 : 4) + 42 * drop * (1 - drop);
+    dy += tumble * (airborne ? -mHover / mMotionScale : 4) + 42 * drop * (1 - drop);
     if (airborne)
     {
         angle += -21 * p.arc;
     }
-    if (egg)
-    {
-        dy += 6 * (1 + breath);
-    }
     if (mName == "cap")
     {
-        dy += 12 * (1 + breath) + 23 * p.arc;
-        angle += 4 * breath + 10 * push;
+        dy += 23 * p.arc;
+        angle += 10 * push;
+    }
+    if (mName == "beetle")
+    {
+        angle += 20 * p.windup - 30 * p.reach;
+        dy -= 30 * p.arc;
+    }
+    if (mName == "lantern")
+    {
+        angle -= 6 * p.cast;
+        dy += 16 * p.cast;
     }
     if (mName == "dog")
     {

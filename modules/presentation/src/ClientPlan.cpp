@@ -107,6 +107,10 @@ void readPackages(ClientPlan& plan, const Json& root)
                   scopes.at(entry.at("scope").get<std::string>()),
                   {},
                   entry.value("flip", false)};
+        if (entry.contains("contactY"))
+        {
+            p.contactY = scalar(entry.at("contactY"), 0.1f, 1.f);
+        }
         if (entry.contains("rect"))
         {
             p.region = rectangle(entry.at("rect"), 16384, 16384);
@@ -270,6 +274,60 @@ Viewport fitViewport(const Layout& layout, Rect safe, float pixelScale)
         }
     }
     return {fit(whole, 0, scale), fit(safe, layout.inset, 0), fit(safe, layout.dialogInset, 0)};
+}
+
+HandGesture classifyHand(Point delta, float threshold, bool onCard, bool canSlide)
+{
+    if (std::max(std::abs(delta.x), std::abs(delta.y)) < threshold)
+    {
+        return HandGesture::Pending;
+    }
+    if (onCard && delta.y < 0.f && (!canSlide || -delta.y > std::abs(delta.x)))
+    {
+        return HandGesture::Play;
+    }
+    return canSlide && std::abs(delta.x) >= std::abs(delta.y) ? HandGesture::Slide
+                                                              : HandGesture::Cancel;
+}
+
+std::optional<std::uint32_t> dropTarget(const Viewport& viewport,
+                                        const viewmodel::Screen& screen,
+                                        std::uint32_t instance,
+                                        Point display)
+{
+    if (!screen.battle || screen.overlayStart < screen.items.size())
+    {
+        return {};
+    }
+    const auto card = std::ranges::find(screen.hand, instance, &viewmodel::HandCard::id);
+    if (card == screen.hand.end())
+    {
+        return {};
+    }
+    const auto world = viewport.world.unproject(display);
+    const auto page = viewport.page.unproject(display);
+    // 转盘与战场使用不同变换。拖回手牌优先取消。
+    if (page.y >= 390)
+    {
+        return {};
+    }
+    const int x = static_cast<int>(std::floor(world.x));
+    const int y = static_cast<int>(std::floor(world.y));
+    if (!card->needsTarget && kPlayArea.contains(x, y))
+    {
+        return 0;
+    }
+    if (card->needsTarget)
+    {
+        for (auto it = screen.dropTargets.rbegin(); it != screen.dropTargets.rend(); ++it)
+        {
+            if (it->rect.contains(x, y))
+            {
+                return it->id;
+            }
+        }
+    }
+    return {};
 }
 
 std::optional<Point>

@@ -109,11 +109,21 @@ void addressBook(Screen& s,
     {
         const auto n = i + page * kPageSize;
         const auto& entry = rooms[n];
+        if (entry.full)
+        {
+            text(s,
+                 {120, 230 + static_cast<int>(i) * 78, 444, 63},
+                 entry.ip + "    房间已满",
+                 22,
+                 kGold);
+            continue;
+        }
         button(s,
                {120, 230 + static_cast<int>(i) * 78, 444, 63},
-               entry.ip + " : " + std::to_string(entry.port) + "    加入",
+               entry.ip + " : " + std::to_string(entry.port) +
+                   (entry.invited ? "   接受邀请" : "    加入"),
                Action::Join,
-               kSlate,
+               entry.invited ? kMint : kSlate,
                static_cast<unsigned>(n));
     }
     if (page)
@@ -148,13 +158,21 @@ void addressBook(Screen& s,
 
 void Game::drawLan(Screen& s) const
 {
+    if (mRoom.phase() == RoomPhase::Lobby && !mRoom.draft().avatars.empty())
+    {
+        drawPreparation(s);
+        return;
+    }
     s.items.push_back({Kind::Sprite, {0, 0, 1280, 720}, 0, 0, "tower"});
     box(s, {0, 0, 1280, 720}, kInk, 126);
     const auto phase = mRoom.phase();
     const bool menu = phase == RoomPhase::Menu;
     const bool lost = phase == RoomPhase::Lost;
     const bool join = phase == RoomPhase::Search;
-    button(s, {37, 31, 161, 58}, menu || lost ? "返回单机" : "返回", Action::RoomBack);
+    button(s,
+           {37, 31, 161, 58},
+           (menu || lost) && !mSetup.economy.enabled ? "返回单机" : "返回",
+           Action::RoomBack);
     text(s, {210, 23, 860, 75}, join ? "加入房间" : "局域网远征", 38, kGold);
     if (join)
     {
@@ -247,6 +265,49 @@ void Game::drawLan(Screen& s) const
     {
         const bool hosting = phase == RoomPhase::Hosting;
         const auto endpoint = mRoom.local();
+        if (mSetup.economy.enabled)
+        {
+            if (!hosting)
+            {
+                text(s, {220, 260, 840, 120}, "正在连接房主", 32, kGold);
+                return;
+            }
+            text(s,
+                 {215, 142, 850, 58},
+                 "等待队友加入    " + endpoint.ip + " : " +
+                     std::to_string(endpoint.port ? endpoint.port : kPort),
+                 29,
+                 kGold);
+            text(s,
+                 {225, 207, 830, 47},
+                 mLobbyError.empty() ? "请队友打开「加入游戏」，你也可以邀请下列玩家" : mLobbyError,
+                 22,
+                 kMint);
+            const auto& candidates = mRoom.rooms();
+            if (candidates.empty())
+            {
+                text(s, {210, 331, 860, 84}, "正在查找同一局域网的玩家…", 24);
+            }
+            for (std::size_t i = 0; i < kPageSize && i + mPage * kPageSize < candidates.size(); ++i)
+            {
+                auto n = i + mPage * kPageSize;
+                button(s,
+                       {322, 266 + static_cast<int>(i) * 70, 636, 59},
+                       candidates[n].ip + "      邀请加入",
+                       Action::Invite,
+                       kSlate,
+                       static_cast<unsigned>(n));
+            }
+            if (mPage)
+            {
+                button(s, {312, 562, 191, 56}, "上一页", Action::Previous);
+            }
+            if (candidates.size() > (mPage + 1) * kPageSize)
+            {
+                button(s, {777, 562, 191, 56}, "下一页", Action::Next);
+            }
+            return;
+        }
         portrait(s, 411, mHeroIndex, hosting ? "1P" : "2P", kMint);
         text(s, {588, 223, 448, 67}, hosting ? "等待队友加入" : "正在连接房主", 30, kGold);
         if (hosting)
@@ -287,6 +348,64 @@ void Game::drawWallet(Screen& s) const
 {
     using std::to_string;
     const auto& policy = mSetup.mode.transfers;
+    if (mRun.economy().enabled)
+    {
+        const auto player = mRun.playerId(mSeat);
+        text(s,
+             {157, 100, 966, 57},
+             "玩家 " + to_string(player + 1) + "  ·  钱包 " + to_string(mRun.balance(mSeat)) +
+                 " 金",
+             31,
+             kGold);
+        int y = 170;
+        const auto& ledger = mRun.ledger();
+        std::size_t index = 0;
+        const auto page = mOverlay.top().page;
+        for (auto it = ledger.rbegin(); it != ledger.rend(); ++it)
+        {
+            if (it->player != player || index++ < page * 6 || y >= 440)
+            {
+                continue;
+            }
+            text(s,
+                 {184, y, 912, 44},
+                 std::string(application::goldReason(it->reason)) + "      " +
+                     (it->amount >= 0 ? "+" : "") + to_string(it->amount) + "     余额 " +
+                     to_string(it->balance),
+                 22,
+                 kPaper);
+            y += 45;
+        }
+        if (page)
+        {
+            button(s, {199, 460, 165, 53}, "上一页", Action::Previous);
+        }
+        if (index > (page + 1) * 6)
+        {
+            button(s, {908, 460, 165, 53}, "下一页", Action::Next);
+        }
+        if (!mWaiting && policy.betweenCharacters && mRun.balance(mSeat) > 0 && online())
+        {
+            for (std::size_t i = 0; i < mRun.seats(); ++i)
+            {
+                if (mRun.playerId(i) == player)
+                {
+                    continue;
+                }
+                bool confirm = mItem == i + 1;
+                button(s,
+                       {400, 513, 480, 61},
+                       std::string(confirm ? "确认赠送给玩家 " : "赠送给玩家 ") +
+                           to_string(mRun.playerId(i) + 1) + "    1 金",
+                       confirm ? Action::GiveGold : Action::SelectItem,
+                       confirm ? kGold : kSlate,
+                       static_cast<unsigned>(confirm ? i : i + 1));
+                break;
+            }
+        }
+        button(s, {510, 605, 260, 63}, "返回", Action::Close, kMint);
+        return;
+    }
     text(s, {153, 101, 974, 60}, "金币  ·  " + std::string(kHeroes[mHeroIndex].name), 32, kGold);
     text(s,
          {211, 164, 858, 49},
@@ -343,6 +462,12 @@ void Game::lobbyButton(Button button)
             mRoom.reconnect();
             break;
         case Action::TakeOver:
+            if (mRoom.seat() == 1 && mRun.playerIds().size() == 2)
+            {
+                auto ids = mRun.playerIds();
+                std::swap(ids[0], ids[1]);
+                (void)mRun.bindPlayers(std::move(ids));
+            }
             mRoom.leave();
             (void)mRun.assign(std::vector<std::size_t>(mRun.seats(), 0));
             mPartySize = mRun.seats();
@@ -350,8 +475,20 @@ void Game::lobbyButton(Button button)
             mProgress.takeOver();
             break;
         case Action::Rehost:
+            if (mRoom.seat() == 1 && mRun.playerIds().size() == 2)
+            {
+                auto ids = mRun.playerIds();
+                std::swap(ids[0], ids[1]);
+                (void)mRun.bindPlayers(std::move(ids));
+            }
             mContinuing = true;
+            mPage = 0;
             mRoom.host(kPort, ++mSetup.seed, hero, application::rulesChecksum(mSetup));
+            if (mRun.economy().enabled)
+            {
+                mRoom.prepare({mRun.avatars(), mRun.styles(), true});
+                mPageState = Page::Members;
+            }
             break;
         case Action::Lan:
             connectCatalog();
@@ -378,7 +515,7 @@ void Game::lobbyButton(Button button)
             mRoom.search(kPort);
             break;
         case Action::Join:
-            if (button.id < mRoom.rooms().size())
+            if (button.id < mRoom.rooms().size() && !mRoom.rooms()[button.id].full)
             {
                 mRoom.join(mRoom.rooms()[button.id], hero, application::rulesChecksum(mSetup));
             }
@@ -418,6 +555,10 @@ void Game::lobbyButton(Button button)
             mRoom.ready();
             break;
         case Action::Begin:
+            if (!mRoom.readyToStart() || mRoom.seat())
+            {
+                break;
+            }
             if (!mContinuing)
             {
                 startParty(true);

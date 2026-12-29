@@ -19,7 +19,7 @@ std::uint64_t window(const Run& run)
 {
     // 同一轮内的独立选择可以交错到达。全局版本不能充当这两个动作的前置条件。
     const auto& state = run.state();
-    std::uint64_t value = state.path.size() * 8 + static_cast<unsigned>(state.phase);
+    std::uint64_t value = run.completed() * 16 + static_cast<unsigned>(state.phase);
     if (state.phase == RunPhase::Shop || state.phase == RunPhase::Story)
     {
         const auto* node = run.findNode(state.path.back());
@@ -45,6 +45,14 @@ bool allowed(const Run& run, std::size_t seat, Intent action)
         case Choice::ConfirmOption:
         case Choice::UndoOption:
             return run.state().phase == RunPhase::Story || run.state().phase == RunPhase::Shop;
+        case Choice::BuyGear:
+            return run.economy().enabled && !action.target && action.object &&
+                   run.state().phase == RunPhase::Shop;
+        case Choice::Equip:
+        case Choice::DiscardGear:
+        case Choice::RemoveCard:
+            return run.economy().enabled && !action.target && run.state().phase == RunPhase::Map &&
+                   (action.choice == Choice::Equip || action.object);
         case Choice::GiveGold:
         case Choice::Deposit:
         case Choice::Withdraw:
@@ -207,11 +215,123 @@ bool Room::send(Packet packet)
     return false;
 }
 
+namespace
+{
+bool validDraft(const PartyDraft& d, const RunSetup& rules)
+{
+    const auto count = d.avatars.size();
+    if (!rules.economy.enabled || count < std::max<std::size_t>(rules.mode.minCharacters, 2) ||
+        count > std::min<std::size_t>(5, rules.mode.maxCharacters) || count != d.styles.size())
+    {
+        return false;
+    }
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        if (d.avatars[i] >= rules.mode.avatarCount ||
+            (!rules.mode.allowDuplicates && std::ranges::count(d.avatars, d.avatars[i]) > 1) ||
+            !std::ranges::any_of(rules.loadouts,
+                                 [&](const Loadout& kit)
+                                 {
+                                     return kit.avatar == d.avatars[i] && kit.id == d.styles[i];
+                                 }))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+} // namespace
+void Room::invite(std::size_t index)
+{
+    if (mPhase == RoomPhase::Hosting && index < mRooms.size())
+    {
+        mChannel.link->invite(mRooms[index]);
+    }
+}
+void Room::prepare(PartyDraft draft)
+{
+    if (mPhase == RoomPhase::Hosting && !mSeat && !mHello)
+    {
+        mDraft = std::move(draft);
+        mDraftRevision = 1;
+    }
+}
+const PartyDraft& Room::draft() const
+{
+    return mDraft;
+}
+void Room::publishDraft()
+{
+    Packet p{Message::Draft, mSession.value, 0, mDraftRevision};
+    p.payload = ports::pack(mDraft.avatars, mDraft.styles);
+    mReady = false;
+    send(std::move(p));
+}
+void Room::pick(std::size_t actor, std::size_t avatar, std::uint32_t style, const RunSetup& rules)
+{
+    if (mPhase != RoomPhase::Lobby || mDraft.continuing || actor >= mDraft.avatars.size() ||
+        actor % 2 != mSeat)
+    {
+        return;
+    }
+    Packet p{Message::Draft, mSession.value, 0, mDraftRevision};
+    p.actor = static_cast<unsigned>(actor);
+    p.intent = {Choice::Empty, static_cast<unsigned>(avatar), style};
+    if (mSeat)
+    {
+        mReady = false;
+        send(std::move(p));
+    }
+    else
+    {
+        auto candidate = mDraft;
+        candidate.avatars[actor] = avatar;
+        candidate.styles[actor] = style;
+        if (validDraft(candidate, rules))
+        {
+            mDraft = std::move(candidate);
+            ++mDraftRevision;
+            publishDraft();
+        }
+    }
+}
+void Room::updateDraft(Packet p, const RunSetup& rules)
+{
+    if (mSeat)
+    {
+        auto next = mDraft;
+        if (p.revision < mDraftRevision || !ports::unpack(p.payload, next.avatars, next.styles) ||
+            next.avatars.size() != mDraft.avatars.size() || !validDraft(next, rules))
+        {
+            lose("房间选角状态不一致");
+            return;
+        }
+        mDraft = std::move(next);
+        mDraftRevision = p.revision;
+        mReady = false;
+        return;
+    }
+    // 只接受客机名下战位的选择，房主用最新完整队列回应过期请求。
+    const auto i = p.actor;
+    if (!mDraft.continuing && i < mDraft.avatars.size() && i % 2 == 1 &&
+        p.revision == mDraftRevision)
+    {
+        auto next = mDraft;
+        next.avatars[i] = p.intent.object;
+        next.styles[i] = p.intent.target;
+        if (validDraft(next, rules))
+        {
+            mDraft = std::move(next);
+            ++mDraftRevision;
+        }
+    }
+    publishDraft();
+}
 void Room::ready()
 {
     if (mPhase == RoomPhase::Lobby && mSeat == 1 && !mReady)
     {
-        mReady = send({Message::Ready, mSession.value});
+        mReady = send({Message::Ready, mSession.value, 0, mDraftRevision});
     }
 }
 
@@ -249,12 +369,16 @@ void Room::acceptGuest(std::uint32_t avatar)
     std::random_device random;
     mTicket = ports::pack(random(), random(), random(), random());
     welcome.window = mSeed;
-    welcome.payload = mTicket;
+    welcome.revision = mDraftRevision;
+    welcome.payload = mDraftRevision
+                          ? ports::pack(mTicket, mDraft.avatars, mDraft.styles, mDraft.continuing)
+                          : mTicket;
     welcome.flags = 1;
     send(std::move(welcome));
 }
-void Room::handshake(Packet p, const Mode& mode)
+void Room::handshake(Packet p, const RunSetup& setup)
 {
+    const auto& mode = setup.mode;
     const auto kHeroes = mode.avatarCount;
     if ((p.kind == Message::Hello || p.kind == Message::Welcome) && p.flags != 1)
     {
@@ -269,7 +393,7 @@ void Room::handshake(Packet p, const Mode& mode)
     if (mPhase == RoomPhase::Hosting && p.kind == Message::Hello && p.intent.object < kHeroes &&
         !p.session)
     {
-        if (!mode.allowDuplicates && p.intent.object == mAvatars[0])
+        if (!mDraftRevision && !mode.allowDuplicates && p.intent.object == mAvatars[0])
         {
             lose("当前模式不能重复选角");
             return;
@@ -304,12 +428,30 @@ void Room::handshake(Packet p, const Mode& mode)
     if (mPhase == RoomPhase::Connecting && p.kind == Message::Welcome &&
         p.intent.object < kHeroes && p.session)
     {
-        if (p.payload.empty() || p.payload.size() > 64)
+        if (p.revision)
+        {
+            if (!ports::unpack(p.payload,
+                               mTicket,
+                               mDraft.avatars,
+                               mDraft.styles,
+                               mDraft.continuing) ||
+                !validDraft(mDraft, setup))
+            {
+                lose("房间选角配置无效");
+                return;
+            }
+            mDraftRevision = p.revision;
+        }
+        else
+        {
+            mTicket = p.payload;
+        }
+        if (mTicket.empty() || mTicket.size() > 64)
         {
             lose("无效的房间确认");
             return;
         }
-        mTicket = p.payload;
+
         mSession.value = p.session;
         mSeed = p.window;
         mAvatars[0] = p.intent.object;
@@ -318,9 +460,14 @@ void Room::handshake(Packet p, const Mode& mode)
     }
     if (mPhase == RoomPhase::Lobby && p.session == mSession.value)
     {
+        if (p.kind == Message::Draft && mDraftRevision)
+        {
+            updateDraft(std::move(p), setup);
+            return;
+        }
         if (!mSeat && p.kind == Message::Ready)
         {
-            mReady = true;
+            mReady = p.revision == mDraftRevision;
             return;
         }
     }
@@ -360,10 +507,12 @@ bool Room::authorize(Packet request, const Run& run, const Apply& apply)
     mRequester = seat;
     mEvents.clear();
     const auto phase = run.state().phase;
-    const auto path = run.state().path.size();
+    const auto path = run.completed();
     const auto choice = request.intent.choice;
-    const bool transfer =
-        choice == Choice::GiveGold || choice == Choice::Deposit || choice == Choice::Withdraw;
+    const bool transfer = choice == Choice::BuyGear || choice == Choice::Equip ||
+                          choice == Choice::DiscardGear || choice == Choice::RemoveCard ||
+                          choice == Choice::GiveGold || choice == Choice::Deposit ||
+                          choice == Choice::Withdraw;
     const bool resourceOk =
         (choice != Choice::Choose && choice != Choice::ConfirmOption &&
          choice != Choice::UndoOption && choice != Choice::Refresh && !transfer) ||
@@ -393,7 +542,7 @@ bool Room::authorize(Packet request, const Run& run, const Apply& apply)
         }
         const auto after = run.state().phase;
         if (!mPackage.empty() &&
-            ((after == RunPhase::Map && (phase != after || path != run.state().path.size())) ||
+            ((after == RunPhase::Map && (phase != after || path != run.completed())) ||
              after == RunPhase::Victory || after == RunPhase::Defeat))
         {
             mBarrier = mRevision;
@@ -474,7 +623,7 @@ void Room::receive(Packet p, Run& run, const RunSetup& setup, const Apply& apply
     }
     if (mPhase != RoomPhase::Active)
     {
-        handshake(std::move(p), setup.mode);
+        handshake(std::move(p), setup);
         return;
     }
     if (p.session != mSession.value)
@@ -543,7 +692,14 @@ bool Room::poll(bool canDeliver,
         return false;
     }
     // 广播受限时保留手动直连入口。
-    if (mPhase == RoomPhase::Search)
+    if (mPhase == RoomPhase::Hosting && link.state() == LinkState::Hosting &&
+        mLocal != link.local())
+    {
+        mLocal = link.local();
+        return true;
+    }
+    if (mPhase == RoomPhase::Search ||
+        (mPhase == RoomPhase::Hosting && link.state() == LinkState::Hosting))
     {
         auto current = link.rooms();
         if (current == mRooms)

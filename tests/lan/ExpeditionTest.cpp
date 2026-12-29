@@ -70,7 +70,8 @@ protected:
 
     void verifyCheckpoints(const Game& host, const Game& guest, std::size_t floor)
     {
-        ASSERT_EQ(host.run().state().path.size(), floor);
+        ASSERT_EQ(host.run().completed() + (host.run().state().phase == RunPhase::Victory ? 1 : 0),
+                  floor);
         ASSERT_EQ(guest.run().state().path, host.run().state().path);
         std::string previous;
         for (const auto& name : kDatabases)
@@ -191,16 +192,27 @@ protected:
 
     void shop(Game& host, Game& guest)
     {
+        if (host.run().floor() == 1)
+        {
+            const auto balance = guest.run().balance(1);
+            const auto count = guest.run().state(1).inventory.bag.size();
+            press(guest, Action::GearShop);
+            press(guest, Action::SelectItem, 1);
+            press(guest, Action::BuyGear);
+            settle(host, guest);
+            EXPECT_EQ(host.run().balance(1), balance - application::gear(1)->price);
+            EXPECT_EQ(host.run().state(1).inventory.bag.size(), count + 1);
+        }
         const auto before = host.run().state().deck.size();
-        const auto gold = host.run().state().gold;
+        const auto gold = host.run().balance(0);
         press(host, Action::Refresh);
         settle(host, guest);
         const auto& shop = *guest.run().findNode(22);
         ASSERT_EQ(shop.refreshCount, 1U);
-        EXPECT_EQ(guest.run().state().gold, gold - shop.refresh.price);
+        EXPECT_EQ(guest.run().balance(0), gold - shop.refresh.price);
         for (const auto& item : shop.options)
         {
-            if (item.card && item.price <= guest.run().state().gold)
+            if (item.card && item.price <= guest.run().balance(0))
             {
                 const auto card = *item.card;
                 agree(host, guest, item.id, 0);
@@ -231,7 +243,7 @@ TEST_F(Expedition, ShippedTowerReachesVictoryWithTwoIndependentDurableCopies)
     guest.attach(std::make_unique<storage::Store>((mFolder / kDatabases[1]).string()),
                  mPackage,
                  loader);
-    ASSERT_NO_FATAL_FAILURE(start(host, guest));
+    ASSERT_NO_FATAL_FAILURE(startCampaign(host, guest, 2, false));
     SCOPED_TRACE(host.run().generation().seed);
     ASSERT_NO_FATAL_FAILURE(settle(host, guest));
     ASSERT_EQ(host.run().avatars().size(), 2U);
@@ -245,35 +257,71 @@ TEST_F(Expedition, ShippedTowerReachesVictoryWithTwoIndependentDurableCopies)
     }
     // 保留第二条主路。第四层由模板随机分配战斗或营地。
     std::size_t floor = 0;
-    for (const auto node : {12U, 22U, 32U, 42U, 51U})
+    for (unsigned layer = 1; layer <= 3; ++layer)
     {
-        SCOPED_TRACE(node);
-        ASSERT_EQ(host.run().state().phase, RunPhase::Map);
-        press(host, Action::Route, node);
-        settle(host, guest);
-        EXPECT_EQ(guest.run().state().routeVote, node);
-        press(guest, Action::Route, node);
-        settle(host, guest);
-        ASSERT_EQ(host.run().state().path.back(), node);
-        const auto phase = host.run().state().phase;
-        if (phase == RunPhase::Battle)
+        for (const auto node : {12U, 22U, 32U, 42U, 51U})
         {
-            ASSERT_NO_FATAL_FAILURE(battleToCompletion(host, guest));
+            SCOPED_TRACE(layer);
+            SCOPED_TRACE(node);
+            for (std::size_t seat = 0; seat < 2; ++seat)
+            {
+                auto& game = seat ? guest : host;
+                const auto& bag = game.run().state(seat).inventory;
+                if (!bag.bag.empty() && (!bag.weapon || game.run().hasOverflow()))
+                {
+                    const auto item = bag.bag.front();
+                    press(game, Action::Inventory);
+                    press(game, Action::SelectItem, item);
+                    press(game, bag.weapon ? Action::DiscardGear : Action::Equip, item);
+                    settle(host, guest);
+                }
+            }
+            if (layer == 3 && node == 51)
+            {
+                const auto balance = guest.run().balance(1);
+                const auto deck = guest.run().state(1).deck.size();
+                press(guest, Action::RemoveCard);
+                press(guest, Action::SelectItem);
+                press(guest, Action::ConfirmRemoval);
+                settle(host, guest);
+                EXPECT_EQ(host.run().balance(1), balance - mSetup.economy.removePrice);
+                EXPECT_EQ(host.run().state(1).deck.size() + 1, deck);
+            }
+            ASSERT_EQ(host.run().state().phase, RunPhase::Map);
+            press(host, Action::Route, node);
+            settle(host, guest);
+            EXPECT_EQ(guest.run().state().routeVote, node);
+            press(guest, Action::Route, node);
+            settle(host, guest);
+            if (!host.run().state().path.empty())
+            {
+                ASSERT_EQ(host.run().state().path.back(), node);
+            }
+            const auto phase = host.run().state().phase;
+            if (phase == RunPhase::Battle)
+            {
+                ASSERT_NO_FATAL_FAILURE(battleToCompletion(host, guest));
+            }
+            else if (node == 22)
+            {
+                ASSERT_EQ(phase, RunPhase::Shop);
+                ASSERT_NO_FATAL_FAILURE(shop(host, guest));
+            }
+            else if (node == 32)
+            {
+                ASSERT_EQ(phase, RunPhase::Story);
+                agree(host, guest, 1, 1);
+                ASSERT_EQ(guest.run().findNode(node)->storyStep, 10U);
+                agree(host, guest, 11, 12);
+            }
+            else if (phase == RunPhase::Shop || phase == RunPhase::Story)
+            {
+                agree(host, guest, 0, 0);
+            }
+            ASSERT_EQ(host.run().state().phase,
+                      node == 51 && layer == 3 ? RunPhase::Victory : RunPhase::Map);
+            ASSERT_NO_FATAL_FAILURE(verifyCheckpoints(host, guest, ++floor));
         }
-        else if (node == 22)
-        {
-            ASSERT_EQ(phase, RunPhase::Shop);
-            ASSERT_NO_FATAL_FAILURE(shop(host, guest));
-        }
-        else if (node == 32)
-        {
-            ASSERT_EQ(phase, RunPhase::Story);
-            agree(host, guest, 1, 1);
-            ASSERT_EQ(guest.run().findNode(node)->storyStep, 10U);
-            agree(host, guest, 11, 12);
-        }
-        ASSERT_EQ(host.run().state().phase, node == 51 ? RunPhase::Victory : RunPhase::Map);
-        ASSERT_NO_FATAL_FAILURE(verifyCheckpoints(host, guest, ++floor));
     }
     EXPECT_EQ(guest.run().state().phase, RunPhase::Victory);
 }

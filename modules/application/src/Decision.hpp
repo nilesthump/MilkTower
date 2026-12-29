@@ -15,5 +15,5 @@ namespace milk::application::decision
 [[nodiscard]] std::optional<Node> continuation(const Node& current,
                                                std::uint32_t next,
                                                const std::vector<RunState>& states,
-                                               const std::vector<std::size_t>& owners);
+                                               const RunSetup& setup);
 } // namespace milk::application::decision

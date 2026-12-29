@@ -2,6 +2,7 @@
 
 #include "ScreenParts.hpp"
 #include "milk/application/Run.hpp"
+#include "milk/application/World.hpp"
 #include "milk/core/BattleTypes.hpp"
 
 #include <algorithm>
@@ -53,7 +54,9 @@ void Game::drawHand(Screen& s, const std::vector<BattleCard>& hand, bool playbac
         s.hand.push_back({static_cast<std::uint32_t>(instance.id),
                           static_cast<float>(i) - middle,
                           active,
-                          std::move(face.items)});
+                          std::move(face.items),
+                          targeted(card(instance.definition)),
+                          card(instance.definition).cost <= localHero().energy});
     }
     // 中间牌压住两侧牌，先画的牌最后命中。
     std::stable_sort(s.hand.begin(),
@@ -131,10 +134,73 @@ struct Parts
     }
 };
 
-void drawEnemies(Screen& s, const BattleState& state, bool boss, bool aim)
+struct EnemyArt
+{
+    const char* sprite;
+    const char* name;
+};
+
+EnemyArt enemyArt(Species species)
+{
+    switch (species)
+    {
+        case Species::Mushroom:
+            return {"cap", "蘑菇"};
+        case Species::Bat:
+            return {"bat", "蝙蝠"};
+        case Species::King:
+            return {"king", "王冠首领"};
+        case Species::Beetle:
+            return {"beetle", "苔甲虫"};
+        case Species::Moth:
+            return {"moth", "雷翼蛾"};
+        case Species::Lantern:
+            return {"lantern", "灯笼菌"};
+    }
+    return {"", "未知敌人"};
+}
+
+std::string intentText(const BattleState& state, const Enemy& enemy)
+{
+    const auto plan = battle::intent(state, enemy);
+    const auto amount = to_string(plan.amount);
+    switch (plan.move)
+    {
+        case EnemyMove::Attack:
+            return "攻击 " + amount;
+        case EnemyMove::Charge:
+            return "蓄力 · 下回合重击 " + amount;
+        case EnemyMove::Heavy:
+            return "重击 " + amount;
+        case EnemyMove::ShieldAlly:
+            return "为同伴加 " + amount + " 层护盾";
+    }
+    return {};
+}
+
+std::string stats(const Enemy& enemy)
+{
+    auto value =
+        "防御 " + to_string(enemy.body.defense) + "  护盾 " + to_string(enemy.body.shields);
+    if (enemy.rainShield)
+    {
+        value += "  阵雨开场 +1";
+    }
+    if (std::ranges::any_of(enemy.body.reactions,
+                            [](const ReactionRule& rule)
+                            {
+                                return rule.kind == ReactionKind::Counter && rule.remaining > 0;
+                            }))
+    {
+        value += "  反击";
+    }
+    return value;
+}
+
+void drawEnemies(Screen& s, const BattleState& state, bool aim, bool legacy, bool boss)
 {
     Parts tag{s};
-    // 先绘制远处的飞行敌人，再绘制近处的地面单位，不改变逻辑目标顺序。
+    // 先画后排。战位只决定景深，不决定怪物的外形、意图和飞行属性。
     for (std::size_t n = state.enemies.size(); n > 0; --n)
     {
         const auto i = n - 1;
@@ -143,26 +209,35 @@ void drawEnemies(Screen& s, const BattleState& state, bool boss, bool aim)
         {
             continue;
         }
-        const bool flying = i == 1;
-        const int x = state.enemies.size() == 1 ? 937 : (flying ? 1085 : 840);
-        const int floor = flying ? 288 : 354;
-        const int size = boss ? 242 : (flying ? 154 : 195);
-        const int top = floor - size + (flying ? -15 : 19);
-        const int intentY = top - (flying ? 22 : 39);
-        const int barWidth = flying ? 168 : 200;
+        const bool back = i != 0;
+        // 旧规则包没有物种字段，重放时沿用当时的外观映射。
+        const auto species =
+            legacy ? (boss ? Species::King : (back ? Species::Bat : Species::Mushroom))
+                   : enemy.species;
+        const bool flying = isFlying(species);
+        const auto art = enemyArt(species);
+        const int x = state.enemies.size() == 1 ? 937 : (back ? 1100 : 838);
+        const int floor = back ? 304 : 354;
+        const int size = species == Species::King ? 210 : (back ? 132 : 172);
+        const int hover = flying ? (back ? 34 : 42) : 0;
+        const int top = floor - size - hover;
+        const int intentY = std::max(76, top - 60);
+        const int barWidth = back ? 220 : 232;
         const int left = x - barWidth / 2;
         const int actor = static_cast<int>(n);
-        const Rect bounds{left - 13, intentY - 7, barWidth + 26, floor + 61 - intentY};
-        shadow(s, x, floor, flying ? 109 : size - 24, flying);
+        const Rect bounds{left - 9, intentY - 5, barWidth + 18, floor + 55 - intentY};
+        shadow(s, x, floor, flying ? size * 2 / 3 : size - 24, flying);
         tag(actor, ActorPart::Shadow);
-        sprite(s, {x - size / 2, top, size, size}, boss ? "king" : (flying ? "bat" : "cap"));
+        sprite(s, {x - size / 2, top, size, size}, art.sprite);
+        s.items.back().hover = hover;
         tag(actor, ActorPart::Body);
-        panel(s, {left, intentY, barWidth, 37}, kInk, aim ? kGold : kBorder);
+        panel(s, {left, intentY, barWidth, 54}, kInk, aim ? kGold : kBorder);
         text(s,
-             {left, intentY, barWidth, 36},
-             "攻击 " + to_string(enemy.attack) + "   防御 " + to_string(enemy.body.defense),
-             19,
+             {left + 5, intentY + 1, barWidth - 10, 28},
+             std::string(art.name) + "  " + intentText(state, enemy),
+             18,
              kRose);
+        text(s, {left + 5, intentY + 27, barWidth - 10, 24}, stats(enemy), 16, kLilac);
         panel(s, {left, floor + 10, barWidth, 38}, kInk, aim ? kGold : kBorder);
         tag(actor, ActorPart::Hud);
         box(s,
@@ -174,6 +249,8 @@ void drawEnemies(Screen& s, const BattleState& state, bool boss, bool aim)
         tag(actor, ActorPart::HealthBar);
         text(s, {left, floor + 9, barWidth, 31}, hp(enemy.body.health, enemy.body.maxHealth), 19);
         tag(actor, ActorPart::HealthText);
+        const Rect drop{bounds.x, bounds.y, bounds.w, floor + 8 - bounds.y};
+        s.dropTargets.push_back({drop, Action::Target, static_cast<std::uint32_t>(enemy.id)});
         if (aim)
         {
             markTarget(s, bounds);
@@ -243,7 +320,7 @@ void drawPartner(Screen& s,
     {
         shadow(s, x, floor, size * 3 / 4, false);
         tag(actor, ActorPart::Shadow);
-        sprite(s, {x - size / 2, floor - size + 7, size, size}, avatar.sprite);
+        sprite(s, {x - size / 2, floor - size, size, size}, avatar.sprite);
         tag(actor, ActorPart::Body);
     }
     panel(s, {left, top, width, height}, local ? 0x153546 : kInk, local ? kMint : kBorder);
@@ -279,7 +356,7 @@ void drawSolo(Screen& s, const Character& hero, std::size_t avatarIndex)
     const auto& avatar = kHeroes[avatarIndex];
     shadow(s, 247, 362, avatarIndex == 0 ? 145 : 200, false);
     tag(0, ActorPart::Shadow);
-    sprite(s, {131, 139, 232, 232}, avatar.sprite);
+    sprite(s, {131, 130, 232, 232}, avatar.sprite);
     tag(0, ActorPart::Body);
     panel(s, {99, 376, 296, 43}, kInk, kBorder);
     text(s, {100, 376, 84, 43}, avatar.name, 22, kGold);
@@ -389,6 +466,38 @@ void drawConfirmation(Screen& s,
 }
 } // namespace
 
+void Game::drop(std::uint32_t instance, std::uint32_t target)
+{
+    const auto current = screen();
+    const auto card = std::ranges::find(current.hand, instance, &HandCard::id);
+    if (card == current.hand.end() || !current.battle ||
+        !std::ranges::any_of(current.buttons,
+                             [instance](const Button& b)
+                             {
+                                 return b.action == Action::Select && b.id == instance;
+                             }))
+    {
+        return;
+    }
+    if (!card->affordable)
+    {
+        mMessage = "能量不足";
+        mSelected.reset();
+        return;
+    }
+    if (card->needsTarget != (target != 0) ||
+        (target &&
+         std::ranges::find(current.dropTargets, target, &Button::id) == current.dropTargets.end()))
+    {
+        mMessage = "目标失效，请重新选择";
+        mSelected.reset();
+        return;
+    }
+    dispatch({ports::Choice::Play, instance, target});
+    // 与普通点按相同，只在真实出牌后让存档观察器检查提交结果。
+    mProgress.observe(mRun, mRoom);
+}
+
 void Game::drawBattle(Screen& s, bool playback) const
 {
     const auto& state = *mRun.battleState();
@@ -408,7 +517,30 @@ void Game::drawBattle(Screen& s, bool playback) const
     const bool canUse = def && def->cost <= hero.energy;
     const auto& node = *mRun.findNode(localState().path.back());
     text(s, {201, 13, 266, 48}, node.name + "   ·   回合 " + to_string(state.turn), 21, kPaper);
-    drawEnemies(s, state, node.kind == NodeKind::Boss, !playback && canUse && targeted(*def));
+    drawEnemies(s,
+                state,
+                !playback && canUse && targeted(*def),
+                !mRun.economy().enabled,
+                node.kind == NodeKind::Boss);
+    const auto rain =
+        application::rainRemaining(mRun.world(), mRun.floor(), localState().path.size() - 1);
+    // 多角色时让出战位切换列，顶部联机通知拥有更高显示优先级。
+    const bool party = mRun.seats() > 1;
+    if (!online() || mNotice.empty())
+    {
+        if (rain)
+        {
+            const auto r = party ? Rect{428, 68, 282, 25} : Rect{428, 130, 282, 37};
+            box(s, r, kInk, 220);
+            text(s, r, "湿地 · 阵雨剩 " + to_string(rain) + " 个节点", 18, kMint);
+        }
+        if (hero.attackBonus > 0)
+        {
+            const auto r = party ? Rect{428, 93, 282, 25} : Rect{428, 171, 282, 37};
+            box(s, r, kInk, 220);
+            text(s, r, "装备 · 每张牌首波伤害 +" + to_string(hero.attackBonus), 18, kGold);
+        }
+    }
     if (mRun.seats() > 1)
     {
         for (auto i = mRun.seats(); i > 0; --i)

@@ -66,6 +66,8 @@ struct Item
     // 战斗精灵与其附属节点共用战位。主角为 0，敌人从 1 开始，死亡不重排。
     int actor = -1;
     ActorPart part = ActorPart::Untagged;
+    // 身体矩形底边指向接触点。飞行高度独立于地面投影和战位纵深。
+    int hover = 0;
 };
 
 /// 命中或复活后的显示生命值直接随事件传递，表现层不再计算防御或抵挡。
@@ -91,6 +93,21 @@ struct Beat
 
 enum class Action
 {
+    Inventory,
+    Treasures,
+    RemoveCard,
+    Equip,
+    DiscardGear,
+    ConfirmRemoval,
+    GearShop,
+    BuyGear,
+    SelectItem,
+    SelectOwner,
+    Solo,
+    DraftNext,
+    DraftSeat,
+    Invite,
+    Exit,
     SaveAndExit,
     Refresh,
     Reconnect,
@@ -162,6 +179,8 @@ struct HandCard
     float slot;
     bool raised;
     std::vector<Item> face;
+    bool needsTarget = false;
+    bool affordable = false;
 };
 
 [[nodiscard]] Button handPose(std::uint32_t id, float slot, float lift);
@@ -181,12 +200,15 @@ struct Screen
     std::vector<Item> items;
     std::vector<Button> buttons;
     std::vector<HandCard> hand;
+    // 仅供拖动预览。未选牌时不能经由常规点选触发。
+    std::vector<Button> dropTargets{};
     std::size_t overlayStart = SIZE_MAX;
     bool battle = false;
     std::shared_ptr<const application::Portraits> portraits{};
     Ambience ambience = Ambience::Map;
     bool online = false;
     bool settingsPanel = false;
+    bool exitRequested = false;
 };
 
 /// 逻辑线程独占会话。重绘仅发布投影，不提交命令或变更随机数。
@@ -211,12 +233,15 @@ public:
     [[nodiscard]] const application::Run& run() const;
     void tap(int x, int y);
     bool rotateHand(int steps);
+    /// 逻辑线程复核当前可操作手牌与目标。无目标牌用 0，不模拟两次点按。
+    void drop(std::uint32_t instance, std::uint32_t target);
     void back();
 
 private:
     static constexpr std::size_t kVisibleCards = 5;
     application::Progress mProgress;
     Load mLoader;
+    std::string mStartingPackage;
     void resume();
     void actionAt(int x, int y);
     bool step(bool canDeliver, Screen& before);
@@ -241,6 +266,25 @@ private:
     const battle::BattleCard* selected() const;
     std::vector<battle::BattleCard> pile() const;
     Screen buildScreen(bool playback) const;
+    enum class Page
+    {
+        Playing,
+        Main,
+        SoloCount,
+        HostCount,
+        SoloHeroes,
+        Members,
+        LanHeroes
+    };
+    Page mPageState = Page::Playing;
+    bool mExit = false;
+    std::size_t mDraftSeat = 0;
+    application::PartyDraft mLocalDraft;
+    void drawPreparation(Screen& screen) const;
+    bool prepareButton(Button button);
+    void drawEquipment(Screen& screen) const;
+    std::size_t mInventorySeat = 0;
+    std::uint32_t mItem = 0;
     void drawWallet(Screen& screen) const;
     void drawOptions(Screen& screen) const;
     void drawSeats(Screen& screen) const;

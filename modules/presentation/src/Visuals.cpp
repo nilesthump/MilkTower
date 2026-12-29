@@ -225,7 +225,16 @@ ax::Node* Visuals::draw(ax::Node& scene, const Item& item, int height) const
         const auto size = node->getContentSize();
         node->getTexture()->setAliasTexParameters();
         node->setScale(std::min(r.w / size.width, r.h / size.height));
-        node->setPosition(r.x + r.w * 0.5f, height - r.y - r.h * 0.5f);
+        if (item.part == viewmodel::ActorPart::Body)
+        {
+            const auto& picture = mPlan.pictures.at(item.value);
+            node->setAnchorPoint({0.5f, 1.f - picture.contactY});
+            node->setPosition(r.x + r.w * 0.5f, height - r.y - r.h);
+        }
+        else
+        {
+            node->setPosition(r.x + r.w * 0.5f, height - r.y - r.h * 0.5f);
+        }
         node->setOpacity(static_cast<std::uint8_t>(item.opacity));
         scene.addChild(node);
         return node;

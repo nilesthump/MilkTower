@@ -22,6 +22,7 @@ struct Frame
 enum class Operation
 {
     Tap,
+    Drop,
     Back,
     Rotate,
     Suspend
@@ -32,6 +33,8 @@ struct Input
     Operation op;
     int x;
     int y;
+    std::uint32_t instance;
+    std::uint32_t target;
 };
 } // namespace
 
@@ -66,7 +69,8 @@ struct Client::Worker
         wake.notify_one();
         logic.join();
     }
-    void send(Operation op, int x = 0, int y = 0)
+    void
+    send(Operation op, int x = 0, int y = 0, std::uint32_t instance = 0, std::uint32_t target = 0)
     {
         std::lock_guard lock(mutex);
         if (op == Operation::Suspend && !inbox.empty() && inbox.back().op == op)
@@ -75,7 +79,7 @@ struct Client::Worker
         }
         if (inbox.size() < 32 || op == Operation::Suspend)
         {
-            inbox.push_back({shown.revision, op, x, y});
+            inbox.push_back({shown.revision, op, x, y, instance, target});
             wake.notify_one();
         }
     }
@@ -110,6 +114,9 @@ struct Client::Worker
                 return;
             case Operation::Tap:
                 game.tap(input.x, input.y);
+                break;
+            case Operation::Drop:
+                game.drop(input.instance, input.target);
                 break;
             case Operation::Back:
                 game.back();
@@ -188,6 +195,10 @@ bool Client::poll()
 void Client::tap(int x, int y)
 {
     mWorker->send(Operation::Tap, x, y);
+}
+void Client::drop(std::uint32_t instance, std::uint32_t target)
+{
+    mWorker->send(Operation::Drop, 0, 0, instance, target);
 }
 void Client::suspend()
 {

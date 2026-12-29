@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 2,
+  "maxHealth": 40,
+  "energy": 3,
+  "handSize": 5,
+  "deck": [1, 2, 2, 2, 3, 3, 102, 103, 201, 202],
+  "loadouts": [
+    {
+      "name": "荷塘回响", "style": "连击回能",
+      "deck": [401, 402, 402, 403, 404, 405, 1, 2, 102, 201],
+      "rewards": [401, 402, 403, 404, 405, 1, 101, 102, 203]
+    },
+    {
+      "name": "琥珀蛋壳", "style": "护盾转攻",
+      "deck": [411, 412, 412, 413, 414, 415, 1, 2, 102, 201],
+      "rewards": [411, 412, 413, 414, 415, 2, 101, 102, 201]
+    },
+    {
+      "name": "月下飞刃", "style": "抽牌追击",
+      "deck": [421, 422, 422, 423, 424, 425, 1, 2, 103, 201],
+      "rewards": [421, 422, 423, 424, 425, 1, 101, 103, 201]
+    },
+    {
+      "name": "晨曦飞羽", "style": "群攻收割",
+      "deck": [431, 432, 432, 433, 434, 435, 2, 3, 102, 202],
+      "rewards": [431, 432, 433, 434, 435, 3, 102, 202, 203]
+    },
+    {
+      "name": "星夜巡守", "style": "护队吸血",
+      "deck": [441, 441, 442, 443, 444, 445, 1, 2, 3, 102],
+      "rewards": [441, 442, 443, 444, 445, 3, 101, 102, 203]
+    }
+  ],
+  "mode": {
+    "minParticipants": 1,
+    "maxParticipants": 2,
+    "minCharacters": 1,
+    "maxCharacters": 5,
+    "allowDuplicates": true,
+    "avatarCount": 5,
+    "startingGold": 20,
+    "teamGold": 18,
+    "transfers": { "betweenCharacters": true, "deposit": true, "withdraw": true },
+    "route": { "method": "plurality", "unit": "participant", "tie": "host" }
+  },
+  "stage": {
+    "chapter": 1,
+    "templateId": 1,
+    "algorithm": 1,
+    "maxAttempts": 16,
+    "shuffleFloors": [4],
+    "requirements": [
+      { "kind": "battle", "minimum": 1, "everyPath": true },
+      { "kind": "rest", "minimum": 1, "everyPath": false },
+      { "kind": "battle", "minimum": 2, "everyPath": true, "preferred": true }
+    ]
+  },
+  "scale": [
+    { "characters": 1, "healthPercent": 100, "attackPercent": 100, "enemyLimit": 2, "rewardCount": 3 },
+    { "characters": 2, "healthPercent": 200, "attackPercent": 100, "enemyLimit": 2, "rewardCount": 3 }
+  ],
+  "entries": [11, 12],
+  "floors": [
+    [
+      { "id": 11, "name": "苔石小径", "kind": "battle", "next": [21, 22], "enemies": [
+        { "health": 16, "attack": 3 }, { "health": 18, "attack": 4 }
+      ] },
+      { "id": 12, "name": "风铃哨站", "kind": "battle", "next": [21, 22], "enemies": [
+        { "health": 35, "attack": 6, "defense": 1 }
+      ] }
+    ],
+    [
+      { "id": 21, "name": "萤火营地", "kind": "rest", "heal": 14, "next": [31, 32] },
+      { "id": 22, "name": "星露小铺", "kind": "shop", "next": [31, 32], "offerCount": 3,
+        "refresh": { "price": 2, "owner": "personal", "limit": 2 },
+        "options": [
+          { "id": 1, "name": "月光药水", "price": 6, "heal": 12 },
+          { "id": 2, "name": "回潮", "price": 12, "card": 102 },
+          { "id": 3, "name": "星陨", "price": 15, "stock": 1, "card": 202 },
+          { "id": 4, "name": "队伍补给", "owner": "team", "price": 10, "heal": 18, "minCharacters": 2 },
+          { "id": 5, "name": "晨露", "price": 6, "card": 203 },
+          { "id": 6, "name": "水弹", "price": 10, "card": 402 },
+          { "id": 7, "name": "蛋壳", "price": 9, "card": 411 },
+          { "id": 8, "name": "影袭", "price": 12, "card": 423 },
+          { "id": 9, "name": "火羽", "price": 11, "card": 432 },
+          { "id": 10, "name": "守望", "price": 14, "card": 443 }
+        ]
+      }
+    ],
+    [
+      { "id": 31, "name": "蘑菇林地", "kind": "battle", "next": [41, 42], "encounters": [
+        { "id": 1, "enemies": [{ "health": 23, "attack": 5 }, { "health": 26, "attack": 6 }] },
+        { "id": 2, "enemies": [
+          { "health": 38, "defense": 1, "attack": 8,
+            "reactions": [{ "kind": "counter", "priority": 2, "remaining": 1, "amount": 1,
+              "stage": 0, "when": "damaged", "effect": "damage" }]
+          }
+        ] },
+        { "id": 3, "maxHealthPercent": 60, "enemies": [{ "health": 33, "attack": 6 }] }
+      ] },
+      { "id": 32, "name": "月下许愿", "kind": "story", "next": [41, 42],
+        "decision": { "method": "plurality", "unit": "character", "tie": "lowestId" },
+        "options": [
+          { "id": 1, "name": "饮下泉水", "heal": 10, "next": 10 },
+          { "id": 2, "name": "拾起星露", "gold": 8, "card": 103 },
+          { "id": 3, "name": "一起许愿", "minParticipants": 2, "owner": "team", "price": 10, "card": 201, "heal": 6 }
+        ],
+        "branches": [
+          { "id": 10, "name": "星露回声", "options": [
+            { "id": 11, "name": "捡起星露", "gold": 2 },
+            { "id": 12, "name": "离开泉水" }
+          ] }
+        ]
+      }
+    ],
+    [
+      { "id": 41, "name": "雾隐阶梯", "kind": "battle", "next": [51],
+        "scale": [
+          { "characters": 1, "healthPercent": 100, "attackPercent": 100, "enemyLimit": 1, "rewardCount": 3 },
+          { "characters": 2, "healthPercent": 135, "attackPercent": 90, "enemyLimit": 2, "rewardCount": 2 }
+        ],
+        "encounters": [
+          { "id": 1, "enemies": [{ "health": 52, "attack": 9, "defense": 1 }, { "health": 22, "attack": 4 }] },
+          { "id": 2, "minCharacters": 2, "enemies": [{ "health": 36, "attack": 6 }, { "health": 40, "attack": 7 }] }
+        ]
+      },
+      { "id": 42, "name": "月光泉水", "kind": "rest", "heal": 18, "next": [51] }
+    ],
+    [
+      { "id": 51, "name": "王冠之巅", "kind": "boss", "next": [], "enemies": [
+        { "health": 96, "attack": 12, "defense": 1 }
+      ] }
+    ]
+  ]
+}

@@ -1,6 +1,7 @@
 #pragma once
 #include "milk/viewmodel/Game.hpp"
 
+#include <cstdint>
 #include <memory>
 
 namespace milk::viewmodel
@@ -19,6 +20,7 @@ public:
     [[nodiscard]] const std::vector<Beat>& beats() const;
     bool poll();
     void tap(int x, int y);
+    void drop(std::uint32_t instance, std::uint32_t target);
     void back();
     void suspend();
     void rotateHand(int steps);

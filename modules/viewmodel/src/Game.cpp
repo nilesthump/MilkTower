@@ -66,10 +66,6 @@ void Game::OverlayStack::push(Action action, DefinitionId definition)
             return;
         }
     }
-    else if (action == Action::InspectPile)
-    {
-        return;
-    }
     mLayers.push_back({action, 0, definition});
 }
 
@@ -136,12 +132,21 @@ bool Button::contains(int x, int y) const
 Game::Game(application::RunSetup setup, Names names, ports::Channel channel)
     : mSetup(std::move(setup)),
       mNames(std::move(names)),
-      mRun(start(mSetup)),
+      mRun(mSetup.economy.enabled ? Run::unstarted() : start(mSetup)),
       mRoom(std::move(channel))
 {
     mPartySize = std::max(mSetup.mode.minCharacters, mSetup.mode.minParticipants);
     mAvatars = mRun.avatars();
-    if (mSetup.mode.minParticipants > 1)
+    if (mSetup.economy.enabled)
+    {
+        if (mSetup.loadouts.empty() || mSetup.mode.avatarCount > kHeroes.size() ||
+            !mSetup.mode.avatarCount)
+        {
+            throw std::invalid_argument("无可用的角色流派");
+        }
+        mPageState = Page::Main;
+    }
+    else if (mSetup.mode.minParticipants > 1)
     {
         mRoom.open();
     }
@@ -228,6 +233,11 @@ bool Game::rotateHand(int steps)
 
 void Game::back()
 {
+    if (mPageState != Page::Playing && !inLobby())
+    {
+        handle({{}, Action::RoomBack});
+        return;
+    }
     if (inLobby())
     {
         handle({{}, Action::RoomBack});
@@ -270,7 +280,11 @@ struct Binding
     Action action;
     Choice choice;
 };
-constexpr std::array kChoices{Binding{Action::Refresh, Choice::Refresh},
+constexpr std::array kChoices{Binding{Action::Equip, Choice::Equip},
+                              Binding{Action::DiscardGear, Choice::DiscardGear},
+                              Binding{Action::ConfirmRemoval, Choice::RemoveCard},
+                              Binding{Action::BuyGear, Choice::BuyGear},
+                              Binding{Action::Refresh, Choice::Refresh},
                               Binding{Action::Choose, Choice::Choose},
                               Binding{Action::ConfirmOption, Choice::ConfirmOption},
                               Binding{Action::UndoOption, Choice::UndoOption},
@@ -350,7 +364,7 @@ void Game::switchSeat(std::size_t seat)
         return;
     }
     const auto& battle = *mRun.battleState();
-    const auto floor = localState().path.size();
+    const auto floor = static_cast<std::size_t>(mRun.completed());
     const auto owners = mRun.controlVersion();
     mHands.at(mSeat) = {floor, battle.window, owners, mSelected, mHandStart};
     focusSeat(seat);
@@ -373,8 +387,8 @@ bool Game::canRehost() const
 {
     const auto& state = mRun.state();
     return !online() && mRun.seats() > 1 && mSetup.mode.maxParticipants >= 2 &&
-           !state.path.empty() && state.phase != RunPhase::Victory &&
-           state.phase != RunPhase::Defeat;
+           (mRun.completed() || !state.path.empty() || mRun.economy().enabled) &&
+           state.phase != RunPhase::Victory && state.phase != RunPhase::Defeat;
 }
 
 void Game::handle(Button button)
@@ -404,8 +418,13 @@ void Game::handle(Button button)
     {
         // 单机存档临时开房，取消等待不能重建或清空当前战场。
         mContinuing = false;
+        mPageState = Page::Playing;
         mRoom.leave();
         syncRoom();
+        return;
+    }
+    if (mSetup.economy.enabled && prepareButton(button))
+    {
         return;
     }
     if (inLobby() || button.action == Action::Lan)
@@ -430,6 +449,13 @@ void Game::handle(Button button)
     if (action.choice != Choice::Empty)
     {
         dispatch(action);
+        if (action.choice == Choice::Equip || action.choice == Choice::DiscardGear ||
+            action.choice == Choice::RemoveCard || action.choice == Choice::BuyGear ||
+            (action.choice == Choice::GiveGold && mRun.economy().enabled))
+        {
+            mItem = 0;
+            mOverlay.reset();
+        }
         return;
     }
     navigate(button);
@@ -467,7 +493,32 @@ void Game::navigate(Button button)
         case Action::Close:
             back();
             break;
+        case Action::GearShop:
+        case Action::Inventory:
+        case Action::Treasures:
+        case Action::RemoveCard:
+            mItem = 0;
+            mInventorySeat = mSeat;
+            mOverlay.push(button.action);
+            break;
+        case Action::SelectOwner:
+            if (mOverlay && button.id < mRun.seats() &&
+                mRun.controllers()[button.id] == mRoom.seat())
+            {
+                const auto current = mOverlay.top().action;
+                focusSeat(button.id);
+                mInventorySeat = button.id;
+                mItem = 0;
+                mOverlay.push(current);
+            }
+            break;
+        case Action::SelectItem:
+            mItem = button.id;
+            break;
         case Action::Wallet:
+            mItem = 0;
+            mOverlay.push(button.action);
+            break;
         case Action::Control:
         case Action::Deck:
         case Action::Draw:
@@ -529,6 +580,14 @@ void Game::startParty(bool lan)
         }
         setup.avatars.push_back(avatar);
     }
+    if (setup.economy.enabled)
+    {
+        const auto& draft = lan ? mRoom.draft() : mLocalDraft;
+        setup.avatars = draft.avatars;
+        setup.styles = draft.styles;
+        mProgress.reset();
+        mPageState = Page::Playing;
+    }
     mRun = start(setup);
     mHands = {};
     mAvatars = mRun.avatars();
@@ -539,17 +598,46 @@ void Game::resetSolo()
 {
     mProgress.reset();
     mRoom.leave();
+    // 继续旧存档和跟随房主时使用远征的原始规则。退出后，新局回到本机规则包。
+    if (mLoader && !mStartingPackage.empty() && mProgress.package() != mStartingPackage)
+    {
+        auto original = mLoader(mStartingPackage);
+        if (original && mProgress.install(mStartingPackage))
+        {
+            original->first.seed = mSetup.seed;
+            mSetup = std::move(original->first);
+            mNames = std::move(original->second);
+        }
+    }
     ++mSetup.seed;
     mPartySize = std::max(mSetup.mode.minCharacters, mSetup.mode.minParticipants);
     mContinuing = false;
-    startParty(false);
+    if (mSetup.economy.enabled)
+    {
+        mRun = Run::unstarted();
+        mLocalDraft = {};
+        mPageState = Page::Main;
+    }
+    else
+    {
+        startParty(false);
+    }
     mSeat = 0;
     mMessage.clear();
     mSelected.reset();
     mOverlay.reset();
     mPlayback.clear();
     mHandStart = 0;
-    if (mSetup.mode.minParticipants > 1)
+    if (mSetup.economy.enabled)
+    {
+        if (mSetup.loadouts.empty() || mSetup.mode.avatarCount > kHeroes.size() ||
+            !mSetup.mode.avatarCount)
+        {
+            throw std::invalid_argument("无可用的角色流派");
+        }
+        mPageState = Page::Main;
+    }
+    else if (mSetup.mode.minParticipants > 1)
     {
         mRoom.open();
     }

@@ -26,7 +26,8 @@ enum class Message : std::uint32_t
     Release,
     Rules,
     Installed,
-    Fragment
+    Fragment,
+    Draft
 };
 
 enum class Choice : std::uint32_t
@@ -49,7 +50,11 @@ enum class Choice : std::uint32_t
     GiveGold,
     Deposit,
     Withdraw,
-    Refresh
+    Refresh,
+    Equip,
+    DiscardGear,
+    RemoveCard,
+    BuyGear
 };
 
 struct Intent

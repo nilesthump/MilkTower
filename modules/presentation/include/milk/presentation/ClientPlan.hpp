@@ -30,6 +30,8 @@ struct Picture
     Scope scope;
     std::optional<viewmodel::Rect> region;
     bool flip = false;
+    /// 从原图顶部量取的接触点，含透明边距。随原始素材等比缩放。
+    float contactY = 1;
 };
 
 struct Layout
@@ -96,6 +98,17 @@ struct Point
     float y;
 };
 
+enum class HandGesture
+{
+    Pending,
+    Slide,
+    Play,
+    Cancel
+};
+
+/// 手势首个越阈方向决定用途。斜向上一旦进入出牌，不再触发横滑和点按。
+[[nodiscard]] HandGesture classifyHand(Point delta, float threshold, bool onCard, bool canSlide);
+
 /// 输入和输出均以左上角为原点。显示使用正向变换，命中使用严格匹配的逆变换。
 struct Transform
 {
@@ -112,6 +125,14 @@ struct Viewport
     Transform page;
     Transform overlay;
 };
+
+inline constexpr viewmodel::Rect kPlayArea{432, 100, 796, 262};
+
+/// 以战场坐标检测松手位置。空值表示取消，0 表示无需指定敌人的出牌。
+[[nodiscard]] std::optional<std::uint32_t> dropTarget(const Viewport& viewport,
+                                                      const viewmodel::Screen& screen,
+                                                      std::uint32_t instance,
+                                                      Point display);
 
 /// 安全区以 1280 × 720 设计坐标表示，pixelScale 是设计坐标到物理像素的比例。
 [[nodiscard]] Viewport fitViewport(const Layout& layout, viewmodel::Rect safe, float pixelScale);

@@ -692,6 +692,9 @@ TEST_F(GameScreen, GeneratedMapProjectsOpenRoutesAndShowsTheChosenBattle)
     const auto loaded = game::loadTower(root / "tower.json", *loader.current());
     ASSERT_TRUE(std::holds_alternative<application::RunSetup>(loaded));
     Game game(std::get<application::RunSetup>(loaded), mNames);
+    tap(game, Action::Solo);
+    tap(game, Action::DraftNext);
+    tap(game, Action::Begin);
     EXPECT_EQ(game.run().nodes().size(), 9U);
     EXPECT_EQ(std::ranges::count(game.screen().buttons, Action::Route, &Button::action), 2);
     tap(game, Action::Route, 12);
@@ -705,8 +708,8 @@ TEST_F(GameScreen, GeneratedRouteOffersAnIndependentShopAndAStoryBallot)
     const std::filesystem::path root{MILK_CONTENT_DIR};
     content::CatalogLoader loader;
     ASSERT_FALSE(loader.reload(root / "cards"));
-    auto setup =
-        std::get<application::RunSetup>(game::loadTower(root / "tower.json", *loader.current()));
+    auto setup = std::get<application::RunSetup>(
+        game::loadTower(root.parent_path() / "tests/lan/TowerV2.json", *loader.current()));
     setup.loadouts.clear();
     setup.deck.assign(5, DefinitionId{2});
     setup.energy = 5;
@@ -752,8 +755,8 @@ TEST_F(GameScreen, PaidRefreshAndStoryContinuationUseVisibleControls)
     const std::filesystem::path root{MILK_CONTENT_DIR};
     content::CatalogLoader loader;
     ASSERT_FALSE(loader.reload(root / "cards"));
-    auto setup =
-        std::get<application::RunSetup>(game::loadTower(root / "tower.json", *loader.current()));
+    auto setup = std::get<application::RunSetup>(
+        game::loadTower(root.parent_path() / "tests/lan/TowerV2.json", *loader.current()));
     setup.loadouts.clear();
     setup.deck.assign(5, DefinitionId{2});
     setup.energy = 5;
@@ -794,8 +797,8 @@ TEST_F(GameScreen, SoloParticipantCanControlAllFiveCharactersAndVoteOnce)
     const std::filesystem::path root{MILK_CONTENT_DIR};
     content::CatalogLoader loader;
     ASSERT_FALSE(loader.reload(root / "cards"));
-    auto setup =
-        std::get<application::RunSetup>(game::loadTower(root / "tower.json", *loader.current()));
+    auto setup = std::get<application::RunSetup>(
+        game::loadTower(root.parent_path() / "tests/lan/TowerV2.json", *loader.current()));
     setup.loadouts.clear();
     setup.deck.assign(5, DefinitionId{2});
     Game game(setup, mNames);

@@ -96,7 +96,7 @@ TEST_F(Coop, MismatchedRulesCannotStart)
 
 TEST_F(Coop, HostTransfersMissingRulesAndBothMachinesResumePendingPlayOffline)
 {
-    const std::filesystem::path root{MILK_CONTENT_DIR};
+    const std::filesystem::path root{MILK_LEGACY_DIR};
     const auto dir = std::filesystem::temp_directory_path() /
                      ("tower-restore-" +
                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -242,6 +242,62 @@ TEST_F(Coop, HostTransfersMissingRulesAndBothMachinesResumePendingPlayOffline)
     std::filesystem::remove_all(dir);
 }
 
+TEST_F(Coop, MainMenuDraftDoesNotCreateFundsOrOverwriteTheSavedRun)
+{
+    const auto data = game::bundle(MILK_CONTENT_DIR);
+    auto load = [](std::string_view bytes)
+    {
+        return game::loadBundle(bytes, std::filesystem::temp_directory_path());
+    };
+    auto config = load(data);
+    ASSERT_TRUE(config);
+    Game solo(config->first, config->second, network::makeChannel());
+    solo.attach(std::make_unique<storage::Store>(":memory:"), data, load);
+    press(solo, Action::Lan);
+    solo.back();
+    press(solo, Action::Search);
+    solo.back();
+    press(solo, Action::Solo);
+    press(solo, Action::TeamSize, 3);
+    press(solo, Action::DraftNext);
+    press(solo, Action::ChooseHero, 1);
+    press(solo, Action::DraftSeat, 2);
+    press(solo, Action::ChooseHero, 1);
+    EXPECT_TRUE(solo.run().state().deck.empty());
+    EXPECT_TRUE(solo.run().ledger().empty());
+    solo.suspend();
+    solo.back();
+    solo.back();
+    press(solo, Action::Solo);
+    press(solo, Action::DraftNext);
+    press(solo, Action::ChooseHero, 4);
+    press(solo, Action::Begin);
+    EXPECT_EQ(solo.run().balance(0), 23);
+    EXPECT_EQ(solo.run().state().deck.size(), 25u);
+    EXPECT_EQ(solo.run().ledger().size(), 1U);
+    press(solo, Action::Restart);
+    press(solo, Action::NewRun);
+    Game other(mSetup, mNames);
+    pump(solo,
+         other,
+         [&]
+         {
+             const auto frame = solo.screen();
+             return std::ranges::any_of(frame.buttons,
+                                        [](const Button& b)
+                                        {
+                                            return b.action == Action::Resume;
+                                        });
+         });
+    press(solo, Action::Resume);
+    EXPECT_EQ(solo.run().ledger().size(), 1U);
+    EXPECT_EQ(solo.run().balance(0), 23);
+    press(solo, Action::Restart);
+    press(solo, Action::NewRun);
+    press(solo, Action::Exit);
+    EXPECT_TRUE(solo.screen().exitRequested);
+}
+
 TEST_F(Coop, FiveCharactersCanVoteSwitchTransferAndTakeOver)
 {
     auto content =
@@ -249,11 +305,7 @@ TEST_F(Coop, FiveCharactersCanVoteSwitchTransferAndTakeOver)
     ASSERT_TRUE(content);
     Game host(content->first, content->second, network::makeChannel());
     Game guest(content->first, content->second, network::makeChannel());
-    for (int i = 0; i < 4; ++i)
-    {
-        press(host, Action::TeamSize);
-    }
-    start(host, guest);
+    ASSERT_NO_FATAL_FAILURE(startCampaign(host, guest, 5, true));
     ASSERT_EQ(host.run().seats(), 5U);
     press(host, Action::Control);
     press(host, Action::Assign, 4);

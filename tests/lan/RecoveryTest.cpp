@@ -131,6 +131,100 @@ protected:
     }
 };
 
+TEST_F(Recovery, CampaignGuestReconnectAndRehostPreserveOriginalWallet)
+{
+    auto package = game::bundle(MILK_CONTENT_DIR);
+    auto loader = [](std::string_view data)
+    {
+        return game::loadBundle(data, std::filesystem::temp_directory_path());
+    };
+    auto content = loader(package);
+    ASSERT_TRUE(content);
+    Game host(content->first, content->second, endpoint(0)),
+        guest(content->first, content->second, endpoint(1));
+    guest.attach(std::make_unique<storage::Store>(":memory:"), package, loader);
+    ASSERT_NO_FATAL_FAILURE(startCampaign(host, guest, 3, false));
+    press(guest, Action::RemoveCard);
+    press(guest, Action::SelectItem);
+    press(guest, Action::ConfirmRemoval);
+    ASSERT_FALSE(mWire.frames[0].empty());
+    mWire.frames[0].push_back(mWire.frames[0].front());
+    sync(host, guest);
+    advance(host);
+    advance(guest);
+    EXPECT_EQ(host.run().balance(1), 12);
+    EXPECT_EQ(guest.run().state(1).deck.size(), 24U);
+    EXPECT_EQ(host.run().ledger().size(), 3U);
+    press(host, Action::Route, 11);
+    sync(host, guest);
+    press(guest, Action::Route, 11);
+    sync(host, guest);
+    ASSERT_TRUE(host.run().battleState());
+    const auto snapshot = *host.run().battleState();
+    const auto wallets = host.run().wallets();
+    const auto ledger = host.run().ledger();
+    lost(host, guest);
+    press(host, Action::Reconnect);
+    press(guest, Action::Reconnect);
+    pump(host,
+         guest,
+         [&]
+         {
+             return guest.room().phase() == RoomPhase::Active;
+         });
+    sync(host, guest);
+    EXPECT_EQ(snapshot, *guest.run().battleState());
+    EXPECT_EQ(guest.run().wallets(), wallets);
+    lost(host, guest);
+    press(guest, Action::SaveAndExit);
+    pump(host,
+         guest,
+         [&]
+         {
+             return guest.room().phase() == RoomPhase::Offline;
+         });
+    press(guest, Action::Resume);
+    ASSERT_TRUE(guest.run().battleState());
+    EXPECT_EQ(*guest.run().battleState(), snapshot);
+    EXPECT_EQ(guest.run().balance(0), 12);
+    EXPECT_EQ(guest.run().playerId(0), 1U);
+    EXPECT_EQ(guest.run().wallets(), wallets);
+    EXPECT_EQ(guest.run().ledger(), ledger);
+    press(guest, Action::Restart);
+    press(guest, Action::Rehost);
+    Game next(content->first, content->second, endpoint(0));
+    press(next, Action::Search);
+    advance(next);
+    press(next, Action::Join);
+    pump(guest,
+         next,
+         [&]
+         {
+             return next.room().phase() == RoomPhase::Lobby;
+         });
+    EXPECT_TRUE(next.room().draft().continuing);
+    press(guest, Action::DraftNext);
+    press(next, Action::DraftNext);
+    press(next, Action::Ready);
+    pump(guest,
+         next,
+         [&]
+         {
+             return guest.room().readyToStart();
+         });
+    press(guest, Action::Begin);
+    pump(guest,
+         next,
+         [&]
+         {
+             return next.room().phase() == RoomPhase::Active;
+         });
+    sync(guest, next);
+    EXPECT_EQ(next.run().balance(1), 25);
+    EXPECT_EQ(next.run().wallets(), wallets);
+    EXPECT_EQ(next.run().ledger(), ledger);
+    EXPECT_EQ(next.run().state(1).deck.size(), 24U);
+}
 TEST_F(Recovery, SaveAndExitPersistsLatestL1AndReopensWithAllCards)
 {
     Game host(mSetup, mNames, endpoint(0)), guest(mSetup, mNames, endpoint(1));
@@ -210,7 +304,7 @@ TEST_F(Recovery, FailedBroadcastPreservesHostCommitAndBranchOrigin)
 
 TEST_F(Recovery, RequiredPartnersAndThreeDistinctHeroesAreValidatedAtTheRoomBoundary)
 {
-    const auto original = game::bundle(MILK_CONTENT_DIR);
+    const auto original = game::bundle(MILK_LEGACY_DIR);
     std::string tower;
     std::vector<std::string> cards;
     std::uint32_t schema = 0;
@@ -447,7 +541,7 @@ TEST_F(Recovery, SameProtocolDifferentCoreCannotJoin)
 TEST_F(Recovery, LateControlEpochAndConcurrentWithdrawalAreRejected)
 {
     auto content =
-        game::loadBundle(game::bundle(MILK_CONTENT_DIR), std::filesystem::temp_directory_path());
+        game::loadBundle(game::bundle(MILK_LEGACY_DIR), std::filesystem::temp_directory_path());
     ASSERT_TRUE(content);
     auto setup = content->first;
     setup.mode.teamGold = 10;

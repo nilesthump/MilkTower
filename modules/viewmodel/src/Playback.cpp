@@ -115,6 +115,10 @@ submitWithPlayback(Run& run, const Command& command, std::vector<Beat>& beats, s
             }
             else if (applied->effect == ReactionEffect::Shield)
             {
+                if (applied->source != applied->target)
+                {
+                    beats.push_back({actor(applied->source).slot, {}});
+                }
                 beats.push_back({slot, {}, 0, applied->amount});
             }
         }
@@ -171,6 +175,14 @@ std::string report(const Update& update)
         }
     }
     std::string result;
+    if (std::ranges::any_of(update.events,
+                            [](const Event& event)
+                            {
+                                return std::holds_alternative<Refunded>(event);
+                            }))
+    {
+        result = "目标失效，已返还卡牌和消耗的能量";
+    }
     if (dealt)
     {
         result += "  伤害 " + std::to_string(dealt);
@@ -185,7 +197,7 @@ std::string report(const Update& update)
     }
     if (healed)
     {
-        result += "  回复 " + std::to_string(healed);
+        result += "  恢复 " + std::to_string(healed) + " 点生命值";
     }
     if (drawn)
     {

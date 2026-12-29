@@ -14,6 +14,7 @@
 #include <limits>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <variant>
@@ -73,7 +74,7 @@ std::vector<battle::DefinitionId> rewardPool(const RunSetup& setup, std::size_t 
 {
     if (!setup.loadouts.empty())
     {
-        return setup.loadouts[setup.avatars[seat]].rewards;
+        return selectedLoadout(setup, seat)->rewards;
     }
     std::vector<battle::DefinitionId> pool;
     for (const auto& card : setup.cards)
@@ -118,8 +119,17 @@ void Run::addCard(std::size_t seat, battle::DefinitionId definition)
 {
     // 按战位交错分配实例编号，独立选择的到达次序不影响发牌。
     auto& deck = mStates[seat].deck;
-    const auto id = static_cast<std::uint32_t>(deck.size() * seats() + seat + 1);
+    const auto id = static_cast<std::uint32_t>(
+        (deck.size() + mStates[seat].inventory.removed.size()) * seats() + seat + 1);
     deck.push_back({battle::CardId{id}, definition});
+}
+
+Run Run::unstarted()
+{
+    RunSetup empty;
+    empty.avatars = {0};
+    empty.controllers = {0};
+    return Run(std::move(empty));
 }
 
 Run::Run(RunSetup setup)
@@ -132,15 +142,16 @@ Run::Run(RunSetup setup)
         auto& player = mStates[seat];
         player.maxHealth = mSetup.maxHealth;
         player.health = mSetup.maxHealth;
-        player.gold = mSetup.mode.startingGold;
+        player.gold = mSetup.economy.enabled ? 0 : mSetup.mode.startingGold;
         player.choices = mSetup.entries;
         const auto& deck =
-            mSetup.loadouts.empty() ? mSetup.deck : mSetup.loadouts[mSetup.avatars[seat]].deck;
+            mSetup.loadouts.empty() ? mSetup.deck : selectedLoadout(mSetup, seat)->deck;
         for (const auto definition : deck)
         {
             addCard(seat, definition);
         }
     }
+    initEconomy();
 }
 
 std::variant<Run, battle::Error> Run::create(RunSetup setup, GenerationReport* report)
@@ -177,7 +188,26 @@ std::variant<Run, battle::Error> Run::create(RunSetup setup, GenerationReport* r
         }
         remaining -= node.branches.size();
     }
+    // 后续楼层也要能用当前规则与种子正常生成，避免在发完奖励后才发现断路。
+    if (setup.world.floors > 1)
+    {
+        auto preview = setup;
+        for (auto f = setup.floor + 1; f <= setup.world.floors; ++f)
+        {
+            preview.floor = f;
+            GenerationReport trial;
+            if (!stage::generate(preview, trial))
+            {
+                result = std::move(trial);
+                return battle::Error::InvalidSetup;
+            }
+        }
+    }
     Run run(std::move(setup));
+    if (run.floor() > 1)
+    {
+        run.mCompleted = (run.floor() - 1) * run.mSetup.stage.floors.size();
+    }
     for (const auto& node : run.nodes())
     {
         if (node.kind != NodeKind::Battle && node.kind != NodeKind::Boss)
@@ -214,7 +244,9 @@ std::variant<battle::Battle, battle::Error> Run::makeBattle(const Node& node) co
         battle::Character hero{battle::CharacterId{static_cast<std::uint32_t>(seat + 1)}};
         hero.body.health = player.health;
         hero.body.maxHealth = player.maxHealth;
-        hero.energy = mSetup.energy;
+        hero.body.shields = openingShields(seat);
+        hero.attackBonus = attackBonus(seat);
+        hero.energy = mSetup.energy + openingEnergy(seat);
         hero.energyPerTurn = mSetup.energy;
         hero.drawPile = player.deck;
         hero.handSize = mSetup.handSize;
@@ -238,7 +270,8 @@ bool Run::enter(NodeId id)
 bool Run::commitRoute(NodeId id)
 {
     const auto& team = state();
-    if (team.phase != RunPhase::Map || std::ranges::find(team.choices, id) == team.choices.end())
+    if (hasOverflow() || team.phase != RunPhase::Map ||
+        std::ranges::find(team.choices, id) == team.choices.end())
     {
         return false;
     }
@@ -248,17 +281,21 @@ bool Run::commitRoute(NodeId id)
         return false;
     }
     auto node = *slot;
-    if (!stage::reveal(node, mStates, controllers()))
+    if (!stage::reveal(node, mStates, controllers(), mSetup))
     {
         return false;
     }
-    if (node.kind == NodeKind::Rest)
+    const bool instant = node.kind == NodeKind::Rest || node.kind == NodeKind::Treasure;
+    if (node.kind == NodeKind::Treasure)
+    {
+        grantTreasure(node);
+    }
+    else if (node.kind == NodeKind::Rest)
     {
         for (auto& player : mStates)
         {
             player.health += std::min(node.heal, player.maxHealth - player.health);
         }
-        returnToMap(node);
     }
     else if (node.kind == NodeKind::Shop || node.kind == NodeKind::Story)
     {
@@ -290,6 +327,10 @@ bool Run::commitRoute(NodeId id)
         player.path.push_back(id);
         player.routeVote.reset();
     }
+    if (instant)
+    {
+        returnToMap(*slot);
+    }
     return true;
 }
 
@@ -311,8 +352,10 @@ battle::Update Run::submit(const battle::Command& command)
     }
     const auto id = state().path.back();
     const bool won = battleState.outcome == battle::Outcome::Victory;
-    if (won && findNode(id)->kind != NodeKind::Boss)
+    const bool boss = findNode(id)->kind == NodeKind::Boss;
+    if (won && (!boss || floor() < world().floors))
     {
+        victoryIncome(boss);
         offerRewards(id);
     }
     else
@@ -378,16 +421,37 @@ bool Run::reward(std::size_t seat, std::optional<battle::DefinitionId> choice)
         // 全队胜利后，倒下的角色以一点生命进入后续节点。
         player.health = std::max(1, player.health);
     }
-    returnToMap(*findNode(state().path.back()));
+    const auto& node = *findNode(state().path.back());
+    if (node.kind == NodeKind::Boss && floor() < world().floors)
+    {
+        grantTreasure(node);
+    }
+    returnToMap(node);
     return true;
 }
 
 void Run::returnToMap(const Node& node)
 {
     mConflict = false;
+    ++mCompleted;
+    const bool advance = node.next.empty() && floor() < world().floors;
+    auto next = advance ? mSetup.entries : node.next;
+    if (advance)
+    {
+        // 切换模板会使原节点引用失效。所有层已在建局时用相同输入预检。
+        ++mSetup.floor;
+        if (!stage::generate(mSetup, mGeneration))
+        {
+            throw std::logic_error("已验证的楼层无法重建");
+        }
+    }
     for (auto& player : mStates)
     {
-        player.choices = node.next;
+        if (advance)
+        {
+            player.path.clear();
+        }
+        player.choices = next;
         player.phase = RunPhase::Map;
         player.rewards.clear();
         player.rewardConfirmed = false;
@@ -396,6 +460,21 @@ void Run::returnToMap(const Node& node)
         player.confirmed = false;
     }
     mBattle.reset();
+}
+
+const WorldRules& Run::world() const
+{
+    return mSetup.world;
+}
+
+std::uint32_t Run::floor() const
+{
+    return mSetup.floor;
+}
+
+std::uint64_t Run::completed() const
+{
+    return mCompleted;
 }
 
 std::size_t Run::seats() const

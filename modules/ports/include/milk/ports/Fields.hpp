@@ -20,6 +20,15 @@ public:
           mSource(source)
     {
     }
+    // 归档中的嵌套记录继承外层格式。普通消息及旧领域记录沿用默认字段集。
+    void version(unsigned value)
+    {
+        mVersion = value;
+    }
+    unsigned version() const
+    {
+        return mVersion;
+    }
     bool reading() const
     {
         return mReading;
@@ -152,6 +161,7 @@ private:
         serialize(*this, item);
     }
 
+    unsigned mVersion = 0;
     bool mReading = false;
     bool mValid = true;
     std::string_view mSource{};

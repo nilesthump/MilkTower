@@ -278,5 +278,63 @@ TEST(ClientPlan, CardIllustrationsStayInsideTheirOwnAtlasCells)
         }
     }
 }
+TEST(ClientPlan, EveryActorHasAPixelContactRowAndInvalidHeightsAreRejected)
+{
+    const auto plan = profile();
+    for (const auto* name : {"frog",
+                             "dog",
+                             "egg",
+                             "mouse",
+                             "chicken",
+                             "cap",
+                             "bat",
+                             "king",
+                             "beetle",
+                             "moth",
+                             "lantern"})
+    {
+        const auto& picture = plan.pictures.at(name);
+        EXPECT_GT(picture.contactY, 0.9f);
+        EXPECT_LT(picture.contactY, 1.0f);
+        EXPECT_TRUE(std::ifstream(std::string(MILK_SOURCE_DIR) + "/assets/" + picture.file))
+            << name;
+    }
+    EXPECT_TRUE(
+        std::holds_alternative<std::string>(parseClientPlan(replace("0.98779", "1.2"), "desktop")));
+}
+
+TEST(ClientPlan, FirstMotionSeparatesTapSlideCastAndCancellation)
+{
+    EXPECT_EQ(classifyHand({4, -3}, 8, true, true), HandGesture::Pending);
+    EXPECT_EQ(classifyHand({-22, -7}, 8, true, true), HandGesture::Slide);
+    EXPECT_EQ(classifyHand({10, -25}, 8, true, true), HandGesture::Play);
+    EXPECT_EQ(classifyHand({0, -25}, 8, true, false), HandGesture::Play);
+    EXPECT_EQ(classifyHand({16, 0}, 8, true, false), HandGesture::Cancel);
+    EXPECT_EQ(classifyHand({0, -25}, 8, false, true), HandGesture::Cancel);
+    EXPECT_EQ(classifyHand({0, 25}, 8, true, true), HandGesture::Cancel);
+}
+
+TEST(ClientPlan, DropsResolveInBattleCoordinatesAndCancelOverHandOrOverlay)
+{
+    for (const auto* name : {"android", "desktop"})
+    {
+        const auto v = fitViewport(profile(name).layout, {38, 17, 1152, 650}, 2);
+        Screen s;
+        s.battle = true;
+        s.hand.push_back({1, 0, false, {}, true, true});
+        s.hand.push_back({2, 1, false, {}, false, true});
+        s.dropTargets.push_back({{800, 100, 140, 160}, Action::Target, 9});
+        const auto target = v.world.project({870, 180});
+        const auto space = v.world.project({600, 200});
+        EXPECT_EQ(dropTarget(v, s, 1, target), 9U);
+        EXPECT_FALSE(dropTarget(v, s, 1, space));
+        EXPECT_FALSE(dropTarget(v, s, 99, target));
+        EXPECT_EQ(dropTarget(v, s, 2, space), 0U);
+        EXPECT_FALSE(dropTarget(v, s, 2, v.page.project({600, 535})));
+        s.overlayStart = 0;
+        s.items.push_back({});
+        EXPECT_FALSE(dropTarget(v, s, 1, target));
+    }
+}
 } // namespace
 } // namespace milk::presentation

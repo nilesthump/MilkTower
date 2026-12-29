@@ -1,5 +1,6 @@
 #include "Stage.hpp"
 
+#include "milk/application/World.hpp"
 #include "milk/core/BattleTypes.hpp"
 #include "milk/core/Random.hpp"
 
@@ -31,7 +32,9 @@ enum class Stream : std::uint64_t
     Deck,
     Reward,
     Refresh,
-    Target
+    Target,
+    Floor,
+    Exit
 };
 
 std::uint64_t derive(std::uint64_t root, Stream stream, std::uint64_t key)
@@ -56,32 +59,95 @@ bool validScale(const ScalePolicy& policy)
     return policy.empty() || policy.front().characters == 1;
 }
 
-bool scaleStat(int& value, int percent)
+bool validWorld(const RunSetup& setup)
 {
-    const auto result = (static_cast<std::int64_t>(value) * percent + 99) / 100;
-    if (value < 0 || result > std::numeric_limits<int>::max())
+    const auto& world = setup.world;
+    const auto validFloors = [&](const auto& list)
     {
-        return false;
-    }
-    value = static_cast<int>(result);
-    return true;
+        return std::ranges::is_sorted(list) && std::ranges::adjacent_find(list) == list.end() &&
+               (list.empty() || (list.front() && list.back() <= world.floors));
+    };
+    const auto validRoster = [&](const auto& types)
+    {
+        return types.empty() || (types.size() == world.floors &&
+                                 std::ranges::all_of(types,
+                                                     [](battle::Species type)
+                                                     {
+                                                         return type >= battle::Species::Mushroom &&
+                                                                type <= battle::Species::Lantern &&
+                                                                type != battle::Species::King;
+                                                     }));
+    };
+    return world.floors >= 1 && world.floors <= 64 && setup.floor && setup.floor <= world.floors &&
+           validFloors(world.bossFloors) && !world.bossFloors.empty() &&
+           world.bossFloors.back() == world.floors && validFloors(world.wetlands) &&
+           validRoster(world.mushrooms) && validRoster(world.bats) && world.rainHeal >= 0 &&
+           world.rainSteps <= setup.stage.floors.size() && world.treasureWeight <= 10000 &&
+           world.storyWeight <= 10000 && world.shopWeight <= 10000 &&
+           (world.treasureWeight || world.storyWeight || world.shopWeight);
 }
 
-bool prepareEnemies(std::vector<battle::Enemy>& enemies, ScaleRule rule)
+bool prepareEnemies(std::vector<battle::Enemy>& enemies,
+                    const RunSetup& setup,
+                    const Node& node,
+                    bool rain)
 {
+    const auto rule = scaling(setup, node);
+    const auto& world = setup.world;
+    const bool boss = node.kind == NodeKind::Boss;
+    const int healthGrowth = boss ? world.bossHealthGrowth : world.healthGrowth;
+    const int attackGrowth = boss ? world.bossAttackGrowth : world.attackGrowth;
     std::set<battle::EnemyId> ids;
     for (auto& enemy : enemies)
     {
         auto& body = enemy.body;
         if (!ids.insert(enemy.id).second || body.health <= 0 || body.health > body.maxHealth ||
             body.reviveHealth > body.maxHealth || body.defense < 0 || body.block < 0 ||
-            body.shields < 0 || body.counterDamage < 0 || body.deathDamage < 0 ||
-            !scaleStat(body.health, rule.healthPercent) ||
-            !scaleStat(body.maxHealth, rule.healthPercent) ||
-            !scaleStat(body.reviveHealth, rule.healthPercent) ||
-            !scaleStat(enemy.attack, rule.attackPercent))
+            body.shields < 0 || body.counterDamage < 0 || body.deathDamage < 0)
         {
             return false;
+        }
+        // 楼层替换按种类而非战位进行。首领、手工指定的稀有怪物保留自己的种类。
+        if (!boss && enemy.species == battle::Species::Mushroom && !world.mushrooms.empty())
+        {
+            enemy.species = world.mushrooms[setup.floor - 1];
+        }
+        else if (!boss && enemy.species == battle::Species::Bat && !world.bats.empty())
+        {
+            enemy.species = world.bats[setup.floor - 1];
+        }
+        if (enemy.species == battle::Species::Beetle && body.reactions.empty())
+        {
+            body.reactions.push_back({battle::ReactionKind::Counter,
+                                      2,
+                                      1,
+                                      1,
+                                      0,
+                                      battle::Condition::Damaged,
+                                      battle::ReactionEffect::Damage});
+        }
+        const auto health = [&](int base)
+        {
+            return scaledStat(base, healthGrowth, setup.floor, rule.healthPercent);
+        };
+        body.health = health(body.health);
+        body.maxHealth = health(body.maxHealth);
+        body.reviveHealth = health(body.reviveHealth);
+        enemy.attack = scaledStat(enemy.attack, attackGrowth, setup.floor, rule.attackPercent);
+        if (body.health <= 0 || body.maxHealth <= 0 || body.reviveHealth < 0 || enemy.attack < 0 ||
+            (enemy.species == battle::Species::Moth &&
+             enemy.attack > std::numeric_limits<int>::max() / 2))
+        {
+            return false;
+        }
+        if (rain && !battle::isFlying(enemy.species))
+        {
+            if (body.shields == std::numeric_limits<int>::max())
+            {
+                return false;
+            }
+            ++body.shields;
+            enemy.rainShield = true;
         }
     }
     if (rule.enemyLimit > 0 && enemies.size() > rule.enemyLimit)
@@ -113,10 +179,19 @@ bool prepareNode(const RunSetup& setup, Node& node)
     {
         return false;
     }
-    const auto rule = scaling(setup, node);
+    const auto check = [&](std::vector<battle::Enemy>& enemies)
+    {
+        if (setup.world.floors == 1)
+        {
+            return prepareEnemies(enemies, setup, node, false);
+        }
+        // 多层模板只对副本预检数值边界，实际敌群在首次揭示时按当前天气生成。
+        auto trial = enemies;
+        return prepareEnemies(trial, setup, node, rainRemaining(setup.world, setup.floor, 0) > 0);
+    };
     if (node.encounters.empty())
     {
-        return prepareEnemies(node.enemies, rule);
+        return check(node.enemies);
     }
     std::ranges::sort(node.encounters, {}, &Encounter::id);
     bool hasFallback = false;
@@ -125,7 +200,7 @@ bool prepareNode(const RunSetup& setup, Node& node)
     {
         if (encounter.id <= previous || encounter.minCharacters == 0 ||
             encounter.maxHealthPercent < 1 || encounter.maxHealthPercent > 100 ||
-            !prepareEnemies(encounter.enemies, rule))
+            !check(encounter.enemies))
         {
             return false;
         }
@@ -135,7 +210,7 @@ bool prepareNode(const RunSetup& setup, Node& node)
     return node.enemies.empty() && hasFallback;
 }
 
-// 静态地图和生成地图共用拓扑校验。入口须恰好是所有根，并且每个节点都能抵达首领。
+// 静态地图和生成地图共用拓扑校验。入口须恰好是所有根，并且每个节点都能抵达本层出口。
 std::vector<std::size_t>
 traversal(const std::vector<Node>& nodes, const std::vector<NodeId>& entries, const Index& index)
 {
@@ -176,17 +251,17 @@ traversal(const std::vector<Node>& nodes, const std::vector<NodeId>& entries, co
     {
         return {};
     }
-    std::vector<bool> reachesBoss(nodes.size());
+    std::vector<bool> reachesExit(nodes.size());
     for (auto i = queue.rbegin(); i != queue.rend(); ++i)
     {
         const auto& node = nodes[*i];
-        reachesBoss[*i] = node.kind == NodeKind::Boss ||
-                          std::ranges::any_of(node.next,
-                                              [&](NodeId next)
-                                              {
-                                                  return reachesBoss[index.at(next)];
-                                              });
-        if (!reachesBoss[*i])
+        reachesExit[*i] =
+            node.next.empty() || std::ranges::any_of(node.next,
+                                                     [&](NodeId next)
+                                                     {
+                                                         return reachesExit[index.at(next)];
+                                                     });
+        if (!reachesExit[*i])
         {
             return {};
         }
@@ -310,6 +385,57 @@ void layout(std::vector<Node>& nodes,
     }
 }
 
+// 任何替换都只修改内容，出口仍是模板末排唯一的无后继槽位。
+bool configureFloor(RunSetup& setup, const Index& index, std::uint64_t exitSeed)
+{
+    const auto& rows = setup.stage.floors;
+    const auto& world = setup.world;
+    if (rows.size() < 3 || rows.back().size() != 1)
+    {
+        return false;
+    }
+    const auto& sources = setup.templateNodes;
+    const auto shop = std::ranges::find(sources, NodeKind::Shop, &Node::kind);
+    const auto story = std::ranges::find(sources, NodeKind::Story, &Node::kind);
+    if (shop == sources.end() || (world.storyWeight && story == sources.end()))
+    {
+        return false;
+    }
+    auto& exit = setup.nodes[index.at(rows.back().front())];
+    if (!std::ranges::binary_search(world.bossFloors, setup.floor))
+    {
+        const auto choice =
+            random::index(world.treasureWeight + world.storyWeight + world.shopWeight, exitSeed);
+        const auto slot = exit.id;
+        if (choice < world.treasureWeight)
+        {
+            exit = {slot, "星露宝匣", NodeKind::Treasure, {}};
+        }
+        else
+        {
+            const bool isStory = choice < world.treasureWeight + world.storyWeight;
+            exit = isStory ? *story : *shop;
+            exit.name = isStory ? "层底许愿" : "层底集市";
+            exit.id = slot;
+            exit.next.clear();
+        }
+    }
+    // 所有通向终局的路线在最后一战前都有消费机会，不依赖此前是否选择过商店。
+    if (setup.floor == world.floors)
+    {
+        for (const auto slot : rows[rows.size() - 2])
+        {
+            auto& target = setup.nodes[index.at(slot)];
+            auto roads = std::move(target.next);
+            target = *shop;
+            target.name = "塔顶补给站";
+            target.id = slot;
+            target.next = std::move(roads);
+        }
+    }
+    return true;
+}
+
 bool satisfies(const std::vector<Node>& nodes,
                const std::vector<std::size_t>& order,
                const std::vector<NodeId>& entries,
@@ -366,6 +492,22 @@ bool generate(RunSetup& setup, GenerationReport& report)
     {
         return false;
     }
+    if (!validWorld(setup))
+    {
+        report.failure = "楼层、首领、天气或怪物配置无效";
+        return false;
+    }
+    if (setup.world.floors > 1)
+    {
+        if (setup.templateNodes.empty())
+        {
+            setup.templateNodes = setup.nodes;
+        }
+        else
+        {
+            setup.nodes = setup.templateNodes;
+        }
+    }
     std::ranges::sort(stage.shuffleFloors);
     for (auto& floor : stage.floors)
     {
@@ -389,6 +531,15 @@ bool generate(RunSetup& setup, GenerationReport& report)
     auto root = derive(setup.seed, Stream::Chapter, stage.chapter);
     root = derive(root, Stream::Template, stage.templateId);
     root = derive(root, Stream::Version, stage.algorithm);
+    if (setup.world.floors > 1)
+    {
+        root = derive(root, Stream::Floor, setup.floor);
+        if (!configureFloor(setup, index, derive(root, Stream::Exit, 0)))
+        {
+            report.failure = "多层地图需要唯一出口和层底候选内容";
+            return false;
+        }
+    }
     std::vector<Node> best;
     for (std::size_t attempt = 1; attempt <= stage.maxAttempts; ++attempt)
     {
@@ -442,6 +593,27 @@ bool generate(RunSetup& setup, GenerationReport& report)
         node.seed = derive(root, Stream::Node, node.id.value);
         node.encounterState = derive(node.seed, Stream::Encounter, 0);
     }
+    // 按最终排布计算营地收益，保证地图预告与进入后的数值完全相同。
+    for (std::size_t i = 0; i < stage.floors.size(); ++i)
+    {
+        if (!rainRemaining(setup.world, setup.floor, i))
+        {
+            break;
+        }
+        for (const auto slot : stage.floors[i])
+        {
+            auto& node = best[index.at(slot)];
+            if (node.kind == NodeKind::Rest)
+            {
+                if (node.heal > std::numeric_limits<int>::max() - setup.world.rainHeal)
+                {
+                    report.failure = "雨天营地恢复量溢出";
+                    return false;
+                }
+                node.heal += setup.world.rainHeal;
+            }
+        }
+    }
     setup.nodes = std::move(best);
     report.failure.clear();
     return true;
@@ -449,7 +621,8 @@ bool generate(RunSetup& setup, GenerationReport& report)
 
 bool reveal(Node& node,
             const std::vector<RunState>& players,
-            const std::vector<std::size_t>& owners)
+            const std::vector<std::size_t>& owners,
+            const RunSetup& setup)
 {
     if (node.revealed)
     {
@@ -506,6 +679,14 @@ bool reveal(Node& node,
         const auto& chosen = node.encounters[eligible.front()];
         node.enemies = chosen.enemies;
         node.encounterId = chosen.id;
+    }
+    if (setup.world.floors > 1 && !node.enemies.empty())
+    {
+        const bool rain = rainRemaining(setup.world, setup.floor, players.front().path.size()) > 0;
+        if (!prepareEnemies(node.enemies, setup, node, rain))
+        {
+            return false;
+        }
     }
     node.revealed = true;
     return true;

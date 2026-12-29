@@ -125,6 +125,8 @@ target_link_libraries(MilkNetwork PRIVATE MilkProtocol)
 
 add_library(MilkApplication STATIC
     modules/application/src/Run.cpp
+    modules/application/src/World.cpp
+    modules/application/src/Economy.cpp
     modules/application/src/Stage.cpp
     modules/application/src/Decision.cpp
     modules/application/src/NodeFlow.cpp
@@ -138,7 +140,8 @@ add_library(MilkApplication STATIC
 target_link_libraries(MilkApplication PUBLIC MilkCore MilkPorts)
 target_sources(MilkApplication PUBLIC
     FILE_SET HEADERS BASE_DIRS modules/application/include
-    FILES modules/application/include/milk/application/Run.hpp modules/application/include/milk/application/Room.hpp
+    FILES modules/application/include/milk/application/World.hpp modules/application/include/milk/application/Economy.hpp
+        modules/application/include/milk/application/Run.hpp modules/application/include/milk/application/Room.hpp
         modules/application/include/milk/application/Archive.hpp
         modules/application/include/milk/application/Portraits.hpp
         modules/application/include/milk/application/Progress.hpp
@@ -163,6 +166,8 @@ endif()
 add_library(MilkViewModel STATIC
     modules/viewmodel/src/Recovery.cpp
     modules/viewmodel/src/Game.cpp
+    modules/viewmodel/src/Preparation.cpp
+    modules/viewmodel/src/Equipment.cpp
     modules/viewmodel/src/Screen.cpp
     modules/viewmodel/src/Lobby.cpp
     modules/viewmodel/src/Session.cpp
@@ -195,10 +200,13 @@ if(BUILD_TESTING)
     target_link_libraries(MilkInteropTests PRIVATE MilkProtocol MilkSaveSchema GTest::gtest_main)
     milk_enable_warnings(MilkInteropTests)
     gtest_discover_tests(MilkInteropTests PROPERTIES TIMEOUT 15)
+    set(legacy_content "${CMAKE_CURRENT_BINARY_DIR}/legacy/content")
+    file(COPY content/cards DESTINATION "${legacy_content}")
+    configure_file(tests/lan/TowerV2.json "${legacy_content}/tower.json" COPYONLY)
     file(GLOB coop_tests CONFIGURE_DEPENDS tests/lan/*.cpp)
     add_executable(MilkCoopTests ${coop_tests})
     target_link_libraries(MilkCoopTests PRIVATE MilkViewModel MilkTowerSetup MilkNetwork MilkPersistence GTest::gtest_main)
-    target_compile_definitions(MilkCoopTests PRIVATE MILK_CONTENT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/content")
+    target_compile_definitions(MilkCoopTests PRIVATE MILK_LEGACY_DIR="${legacy_content}" MILK_CONTENT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/content")
     milk_enable_warnings(MilkCoopTests)
     gtest_discover_tests(MilkCoopTests PROPERTIES TIMEOUT 20 RUN_SERIAL TRUE)
 endif()

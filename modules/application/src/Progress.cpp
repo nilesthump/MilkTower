@@ -111,7 +111,8 @@ void Progress::observe(const Run& run, Room& room, bool force)
         return;
     }
     const auto& state = run.state();
-    if (!online && state.path.empty() && mMemory.runId.empty())
+    if (!online && !run.completed() && state.path.empty() && mMemory.runId.empty() &&
+        !run.economy().enabled)
     {
         return;
     }
@@ -131,18 +132,25 @@ void Progress::observe(const Run& run, Room& room, bool force)
         return;
     }
     const bool node = (online && room.blocked() && state.phase == RunPhase::Map) ||
-                      (state.phase == RunPhase::Map && !state.path.empty() &&
-                       (mPath != state.path.size() || mPhase != state.phase)) ||
+                      (state.phase == RunPhase::Map && run.completed() &&
+                       (mPath != run.completed() || mPhase != state.phase)) ||
                       state.phase == RunPhase::Defeat || state.phase == RunPhase::Victory;
     const auto* location = state.path.empty() ? nullptr : run.findNode(state.path.back());
     const auto step = location ? location->refreshCount + location->storyStep : 0;
-    const bool persist = node || force || mMemory.runId.empty() || mPhase != state.phase ||
+    const bool persist = (run.economy().enabled &&
+                          (state.phase == RunPhase::Map || state.phase == RunPhase::Shop)) ||
+                         node || force || mMemory.runId.empty() || mPhase != state.phase ||
                          mTurn != turn || mRound != round || step != mNodeStep;
     if (mMemory.runId.empty())
     {
         mMemory.runId = online ? "lan-" + std::to_string(mSession.value) : branch();
     }
-    mMemory.mode = run.seats() > 1 ? "party" : "solo";
+    if (mMemory.mode.empty())
+    {
+        mMemory.mode = online && room.seat() && run.economy().enabled
+                           ? "guest"
+                           : (run.seats() > 1 ? "party" : "solo");
+    }
     mMemory.level = node ? Level::L3 : Level::L2;
     mMemory.packages = {mPackage};
     mMemory.payload = ports::pack(checksum, RunArchive::encode(RunArchive::capture(run)));
@@ -156,7 +164,7 @@ void Progress::observe(const Run& run, Room& room, bool force)
         ++mMemory.revision;
     }
     mLast = checksum;
-    mPath = state.path.size();
+    mPath = run.completed();
     mPhase = state.phase;
     mNodeStep = step;
     mTurn = turn;
@@ -188,7 +196,8 @@ bool Progress::poll(Room& room)
     }
     if (pending.checkpoint.runId != mMemory.runId)
     {
-        return false;
+        // 玩家可能已返回主菜单，仍需让“继续”入口看到刚写完的存档。
+        return result.ok();
     }
     if (!result.ok())
     {
