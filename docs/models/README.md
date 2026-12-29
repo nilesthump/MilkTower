@@ -22,6 +22,7 @@
 | [14　存档数据](rendered/storage.svg) | ER 图 | [MMD](storage.mmd) | [独立副本](../architecture/recovery.md) |
 | [15　界面分工](rendered/client.svg) | UML 类图 | [PlantUML](client.puml) | [输入与投影](../architecture/client.md) |
 | [16　逐击显示与跳过](rendered/playback.svg) | 时序图 | [MMD](playback.mmd) | [双时间线](../architecture/client.md) |
+| [17　选角与恢复](rendered/preparation.svg) | 流程图 | [MMD](preparation.mmd) | [房间准备](../architecture/lan.md) |
 
 ## 维护与复核
 

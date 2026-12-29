@@ -1,6 +1,57 @@
 # 最新验证摘要
 
-本次范围包括五层远征、独立战位、房主增量同步、分支存档、客户端交互和工程检查。按编号查看[玩法与会话 001–046](adr/coverage-game.md)和[客户端与工程 047–085](adr/coverage-engineering.md)。仓库中的决策、代码实现和设备验收分别记录。
+## 奶塔 #1 至 #18　2026-12-29
+
+本次在 Linux 上构建 Debug 和 Release，各通过 260 项 CTest。公开头独立编译通过，工具测试 16 项、网站测试 11 项通过。工程检查读取 CMake File API，14 个生产目标未发现依赖违规。格式、相对链接、86 项决策和 17 对图源与预览通过检查。
+
+[三层双人远征](../tests/lan/ExpeditionTest.cpp)用正式规则包、实际网络栈和两个 SQLite 文件走完 15 个节点。每个节点等待双方落盘，核对存档字节、版本和恢复后的状态摘要。自动化仅在同一台 Linux 主机上运行，跨设备测试范围见下文。
+
+| Issue | 检查内容 | 本次结果与复核入口 |
+| --- | --- | --- |
+| [#1](https://github.com/nilesthump/MilkTower/issues/1) | [能量与效果文案](../tests/viewmodel/CardArtTest.cpp) | 水弹三次伤害与一次回能、涌泉按实际伤害吸血。覆盖全格挡和满血。 |
+| [#2](https://github.com/nilesthump/MilkTower/issues/2) | [全卡池与官网](../tests/viewmodel/CardArtTest.cpp) | 34 张牌按时机与句子逐条比对。官网在 390、1366 像素宽度查看五组牌。 |
+| [#3](https://github.com/nilesthump/MilkTower/issues/3) | [战斗站位](../tests/PresentationTests.cpp) | 换位后按种类判断飞行，校验地面接触点、投影和运动，离屏查看蘑菇与蝙蝠。 |
+| [#4](https://github.com/nilesthump/MilkTower/issues/4) | [三层地图](../tests/application/WorldTest.cpp) | 32 颗种子逐层检查连通性、三种第一层出口、第二层和第三层固定首领、最终商店。 |
+| [#5](https://github.com/nilesthump/MilkTower/issues/5) | [怪物扩充](../tests/core/MonsterTest.cpp) | 苔甲虫反击、雷翼蛾蓄力重击、灯笼菌加盾及独存攻击。检查行动和恢复。 |
+| [#6](https://github.com/nilesthump/MilkTower/issues/6) | [数值算法](../tests/application/BalanceTest.cpp) | 固定牌序与不同装备的 432 场对照，详见[平衡数据](campaign.md)。强装备与护盾组合在末层有零承伤样本。 |
+| [#7](https://github.com/nilesthump/MilkTower/issues/7) | [遭遇成长](../tests/application/WorldTest.cpp) | 复核一次舍入、规模档位、节点覆盖与揭示后读档。不同种子的地图记录不可互换。 |
+| [#8](https://github.com/nilesthump/MilkTower/issues/8) | [标识](../site/art/Logo.svg) | 核对主菜单、Android 矢量路径和 Windows 多尺寸 ICO。检查[明暗背景和小尺寸](../site/art/preview.html)，未在两种系统桌面实看。 |
+| [#9](https://github.com/nilesthump/MilkTower/issues/9) | [入口和联机](../tests/lan/CoopTest.cpp) | 新局确认前没有牌和金币。真实回环覆盖房主邀请与客机搜索、准备失效、五战位转交、两端共同选点。满房与邀请接受见[发现测试](../tests/network/LinkTest.cpp)。 |
+| [#10](https://github.com/nilesthump/MilkTower/issues/10) | [环境与天气](../tests/application/WorldTest.cpp) | 雨中营地多恢复 5 点，地面敌人获得一层护盾，飞行敌人不获得。重连和切层后不重复添加。 |
+| [#11](https://github.com/nilesthump/MilkTower/issues/11) | [拖动出牌](../tests/viewmodel/CardArtTest.cpp) | 单张手牌、单体与非单体牌对照点按结果，检查非法落点、不重复提交、横滑和取消。 |
+| [#12](https://github.com/nilesthump/MilkTower/issues/12) | [装备与背包](../tests/viewmodel/EquipmentTest.cpp) | 验证购买报价、取消、限购和刷新，穿戴、满包换装、卸下、弃置及读档。实战收益见 #6。 |
+| [#13](https://github.com/nilesthump/MilkTower/issues/13) | [宝物](../tests/application/EconomyTest.cpp) | 个人与全队效果分开核对，宝物不占背包。宝匣加中途首领可同时获得两种，跨层复核，混排图标可查看详情。 |
+| [#14](https://github.com/nilesthump/MilkTower/issues/14) | [起始牌组](../tests/application/LoadoutTest.cpp) | 五角色分别有 15 张专属、10 张通用，起手 5 张，选牌可增至 26 张。重复角色实例隔离。 |
+| [#15](https://github.com/nilesthump/MilkTower/issues/15) | [流派](../tests/application/LoadoutTest.cpp) | 按稳定 ID 绑定角色、牌组、奖励与金币，覆盖重排、非法引用和已选流派恢复。 |
+| [#16](https://github.com/nilesthump/MilkTower/issues/16) | [独立钱包](../tests/viewmodel/EquipmentTest.cpp) | 甲的两个战位合计 12 + 10 金超过余额 20 金时，整批不扣款不发货。界面显示差额，重选后核对结果。 |
+| [#17](https://github.com/nilesthump/MilkTower/issues/17) | [开局发钱](../tests/lan/RecoveryTest.cpp) | 按玩家领取一次基础金币和最高一份加成。重复删牌请求、客机重连、离线续玩和换房主均未重复记账。 |
+| [#18](https://github.com/nilesthump/MilkTower/issues/18) | [局内收支](../tests/application/RunTest.cpp) | 战胜后发 5 或 10 金，跳过选牌也保留。验证末层购牌、刷新、武器及按实例移牌。见[完整流水](economy.md)。 |
+
+## 本次图形与设备边界
+
+Linux 使用 Axmol 2.11.9，通过 GLFW Null 与 OSMesa 离屏启动，查看 1280 × 720 主菜单、选角、地图、战斗、牌组和卡牌详情。离屏环境与依赖的本地兼容修改没有进入仓库。界面操作还通过视图模型及表现层测试复核。
+
+没有完成 Windows 与 Android 真机互换房主、触摸手感、长时间对局、系统图标显示与休眠恢复检查。装备页按需求实现，尚未与受限的 Figma 原稿逐帧核对。旧版本兼容使用规则包和受控夹具验证，没有真实用户的历史数据库。正式平衡仍需试玩，固定策略的战斗样本不能代表所有角色与玩家。
+
+## 复核命令
+
+完成[依赖准备](development/build.md)后，分别构建 Debug 和 Release。测试名使用 GTest 的套件名前缀。下列命令按本次报告选择重点回归。
+
+```bash
+cmake --build build/debug --target all_verify_interface_header_sets
+ctest --preset debug --output-on-failure
+ctest --preset release --output-on-failure
+ctest --preset debug -R 'CampaignMap|CardArt|Equipment|World|Monster|Balance|Economy|HeroDeck|Expedition|CampaignGuest|InvitationRequires'
+python -B -m unittest discover -s tests/tools
+python -B -m unittest discover -s site
+python tools/milk.py check --build-dir build/debug
+python tools/milk.py audit --format
+python tools/milk.py impact --scope full
+```
+
+## 历史版本记录
+
+以下数字和画面只反映相应历史版本。旧规则的五排地图、十张起始牌组和共享资金仅适用于兼容路径。
 
 ## 客户端更新检测
 
@@ -25,7 +76,7 @@ Linux Debug、Release 各 210 项测试全部通过，公开头独立编译通�
 | 客户端交互 | 40 次往返、241 次点击 | Xvfb 上检查暂停、牌堆、详情和逐层返回。战斗往返期间常驻内存起止均为 171352 KiB，峰值 171372 KiB |
 | 仓库检查 | 85 条决策、16 对模型和预览、14 个生产目标 | 引用、锚点、格式、实际依赖、三个工作流语法与[结构审查](development/structure-review.md)。工具回归 15 项通过 |
 
-## 五层双人验收
+## 历史五层双人验收
 
 [正式牌组远征](../tests/lan/ExpeditionTest.cpp)在首层进入风铃哨站，刷新商店，投票进入星露回声，两名角色分别选择捡起星露与离开，经过第四层后击败首领。每层结束后从两个独立数据库重新读取节点快照，核对路径、规则包、领域摘要、反序列化和载荷字节。断言覆盖双方胜利。固定种子下使用不同选牌策略还实测了两次独立通关，保留原始牌组与敌人参数。
 
