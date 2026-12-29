@@ -18,7 +18,7 @@ nav{height:88px;gap:clamp(16px,3vw,44px);font-size:15px;font-weight:bold;text-sh
 nav>a:hover,footer a:hover,.byline a:hover{color:var(--gold)}
 .brand{margin-right:auto;gap:11px;font-size:25px;font-weight:900;letter-spacing:.05em}
 .brand b{font:900 14px monospace;color:var(--gold);letter-spacing:.13em}
-.brand img{object-fit:contain;transform:scaleX(-1)}
+.brand img{object-fit:contain;image-rendering:pixelated}
 #listen{gap:9px;padding:7px 13px;background:#131932c9;border:1px solid #aaaac788;font-size:14px}
 #listen[aria-pressed=true]{color:var(--mint);border-color:currentColor}
 .meter{height:16px;display:flex;gap:2px;align-items:center}
@@ -74,6 +74,10 @@ video{width:100%;aspect-ratio:16/9}
 .byline,.hint,#source,.notice,footer{color:var(--muted);font-size:14px;line-height:1.8}
 .byline{margin-top:20px;justify-content:space-between}
 .byline a,footer a{color:var(--mint)}
+.chapters:not([hidden]){display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-top:18px}
+.chapters button{padding:11px 0 9px;border-top:3px solid var(--stroke);font-size:16px;font-weight:700}
+.chapters span{display:block;margin-bottom:4px;font:14px monospace;color:var(--muted)}
+.chapters button:hover,.chapters [aria-current],.chapters [aria-current] span{color:var(--mint);border-color:var(--mint)}
 .heroes{background:radial-gradient(ellipse at 50% 55%,#27234b7a,transparent 65%)}
 .tabs,.cards,.platforms{display:grid;grid-template-columns:repeat(5,1fr);gap:14px}
 .tabs{margin:auto;max-width:875px}
@@ -108,7 +112,7 @@ footer span{margin-right:auto}
 }
 @media(max-width:740px){
   nav{height:66px;gap:15px;font-size:13px}
-  .brand{font-size:19px;gap:4px}.brand img{width:24px;height:32px}.brand b,#listen span+span{display:none}
+  .brand{font-size:19px;gap:4px}.brand img{width:28px;height:28px}.brand b,#listen span+span{display:none}
   #listen{padding:6px 7px}
   .cover{background:linear-gradient(#060c26a1,#11153036 48%,#0e142010 76%,var(--night)),url(media/terrace.webp) 50% 0 / auto 100%}
   .stage{height:clamp(653px,140vw,835px);align-items:flex-start;justify-content:center}
@@ -118,6 +122,9 @@ footer span{margin-right:auto}
   .actions{gap:13px;justify-content:center}.actions a{font-size:15px;height:48px;gap:7px;padding:0 16px}
   .party{bottom:9%;width:min(106%,540px);right:auto;height:32%}
   .film,.heroes{padding:25px 0 35px}
+  .chapters:not([hidden]){grid-template-columns:repeat(3,1fr);margin-top:12px}
+  .chapters button{font-size:14px;padding:7px 0}
+  .chapters span{font-size:12px}
   .chapter{margin-bottom:22px}.chapter small{font-size:12px}
   .tabs button{flex-direction:column;gap:2px;font-size:15px;padding:6px 0 10px}
   .tabs img{height:48px;max-width:94%}.tabs{gap:5px}.cards{grid-template-columns:repeat(2,1fr)}
@@ -131,3 +138,13 @@ footer span{margin-right:auto}
 }
 @media(max-width:375px){nav{gap:10px}.actions a{padding:0 12px}.brand img{display:none}}
 @media(prefers-reduced-motion:reduce){*,::before,::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+.cards article .core{background-image:url(media/core.webp)}
+.cards h4{flex-wrap:wrap;gap:0 5px}
+.cards p b{color:var(--accent);margin-right:.45em;font-size:.9em}
+.cards p{margin-top:.45em}
+.cards details{margin:8px 5px 0;font-size:13px;color:var(--muted);line-height:1.65}
+.cards summary,.commons>summary{cursor:pointer;color:var(--accent)}
+.pool{color:var(--muted);font-size:14px;margin:4px auto 22px;line-height:1.7;text-align:center}
+.commons{margin-top:26px}
+.commons>summary{text-align:center;padding-block:12px}

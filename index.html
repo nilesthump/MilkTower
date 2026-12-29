@@ -6,15 +6,15 @@
   <meta name="theme-color" content="#0d1226">
   <meta name="description" content="奶塔 MilkTower 是一款像素风合作爬塔卡牌游戏。带上奶蛙、奶蛋、奶鼠、奶鸡和奶狗，独自登塔或和朋友局域网联机。观看实机预告、查看角色牌组并下载 Windows 和 Android 试玩版。">
   <title>奶塔 MilkTower · 星露之塔</title>
-  <link rel="icon" href="media/frog.webp">
-  <link rel="stylesheet" href="style.css?apk=1701">
-  <script defer src="catalog.js"></script>
-  <script defer src="main.js?apk=1701"></script>
+  <link rel="icon" href="media/logo.png?v=c81a6eb">
+  <link rel="stylesheet" href="style.css?v=c81a6eb">
+  <script defer src="catalog.js?v=c81a6eb"></script>
+  <script defer src="main.js?v=c81a6eb"></script>
 </head>
 <body>
 <header>
   <nav class="wrap">
-    <a href="#home" class="brand"><img width="32" height="40" src="media/frog.webp" alt="">奶塔 <b>MILKTOWER</b></a>
+    <a href="#home" class="brand"><img width="40" height="40" src="media/logo.png?v=c81a6eb" alt="">奶塔 <b>MILKTOWER</b></a>
     <a href="#film">实机预告</a><a href="#heroes">角色牌组</a><a href="#play">下载</a>
     <button id="listen" aria-label="播放探索音乐" aria-pressed="false"><span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>音乐</span></button>
   </nav>
@@ -40,20 +40,32 @@
   </section>
   <section class="wrap film" id="film">
     <div class="chapter"><small>01 &nbsp; / &nbsp; TRAILER</small><h2>实机预告</h2></div>
-    <div class="movie"><video controls playsinline preload="none" poster="media/poster.webp" aria-label="奶塔有声实机宣传片" src="media/trailer.mp4"></video></div>
-    <div class="byline"><span>00:46 · Linux 客户端实录</span><a href="media/trailer.mp4" download="MilkTower-Trailer.mp4">保存视频 ↓</a></div>
+    <div class="movie"><video id="trailer" controls playsinline preload="none" poster="media/poster.webp?v=c81a6eb" aria-label="奶塔三层远征实机预告" src="media/trailer.mp4?v=c81a6eb"></video></div>
+    <div class="byline"><span>00:50 · Linux 开发版实录</span><a href="media/trailer.mp4?v=c81a6eb" download="MilkTower-Trailer.mp4">保存视频 ↓</a></div>
+    <div class="chapters" role="group" aria-label="跳至实机预告章节" hidden>
+      <button data-at="0"><span>00:00</span>双怪遭遇</button>
+      <button data-at="3"><span>00:03</span>选角探路</button>
+      <button data-at="9"><span>00:09</span>拖动出牌</button>
+      <button data-at="18"><span>00:18</span>装备宝物</button>
+      <button data-at="29"><span>00:29</span>双人联机</button>
+      <button data-at="39"><span>00:39</span>王冠首领</button>
+    </div>
   </section>
   <section class="wrap heroes" id="heroes">
     <div class="chapter"><small>02 &nbsp; / &nbsp; DECKS</small><h2>选一位登塔伙伴</h2></div>
     <div class="tabs" role="group" aria-label="切换角色"></div>
     <div class="description" aria-live="polite"><h3></h3><p></p></div>
+    <p class="hint"></p>
+    <p class="pool"></p>
     <div class="cards"></div>
-    <p class="hint">每套初始牌组有 10 张牌。点选上方角色，查看各自的 5 张特色牌。</p>
+    <details class="commons"><summary>查看所有通用牌</summary><div id="common-cards" class="cards"></div></details>
   </section>
   <section id="play">
     <div class="wrap">
       <div class="chapter"><small>03 &nbsp; / &nbsp; PLAY</small><h2>一起挑战星露之塔</h2></div>
       <p>单机可控制 1 到 5 位伙伴。局域网联机时，一人建房，其他人用同一版客户端加入。</p>
+      <p>出牌消耗能量。即时效果在出牌时生效，攻击和后续效果在结算时生效。标有「消耗」的牌用过后会在本场战斗中移出循环。</p>
+      <p class="notice">实机预告和牌组展示来自三层远征开发版。下方构建 1701 为早期试玩版。</p>
       <div class="platforms">
         <a id="windows" href="https://github.com/nilesthump/MilkTower/actions/workflows/client.yml"><strong>Windows</strong><span>x64 · 解压后运行 MilkTower.exe</span><b>↓</b></a>
         <a id="android" href="https://github.com/nilesthump/MilkTower/releases/download/v2026.12.0/MilkTower-v2026.12.0-b1701-android-debug.apk" type="application/vnd.android.package-archive"><strong>下载 Android APK</strong><span>Android 8.0+ · arm64 · 51.9 MiB</span><b>↓</b></a>
