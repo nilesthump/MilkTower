@@ -68,6 +68,34 @@ protected:
     Endpoint room;
 };
 
+TEST_F(LanTransport, InvitationRequiresConsentAndFullRoomRemainsVisible)
+{
+    guest->search(room.port);
+    ASSERT_TRUE(wait(
+        [&]
+        {
+            return !host->rooms().empty();
+        }));
+    host->invite(host->rooms().front());
+    ASSERT_TRUE(wait(
+        [&]
+        {
+            return std::ranges::any_of(guest->rooms(), &Endpoint::invited);
+        }));
+    EXPECT_EQ(guest->state(), LinkState::Searching);
+    guest->join(room);
+    ASSERT_TRUE(attached());
+    auto observer = makeLink();
+    observer->search(room.port);
+    ASSERT_TRUE(wait(
+        [&]
+        {
+            observer->poll();
+            return std::ranges::any_of(observer->rooms(), &Endpoint::full);
+        }));
+    EXPECT_TRUE(host->rooms().empty());
+}
+
 TEST_F(LanTransport, DiscoveryAndDirectConnectionReuseTheSameLink)
 {
     guest->search(room.port);

@@ -22,6 +22,7 @@ struct Endpoint
 {
     std::string ip;
     std::uint16_t port = 0;
+    bool invited = false, full = false;
     bool operator==(const Endpoint&) const = default;
 };
 
@@ -34,6 +35,7 @@ public:
     virtual void host(std::uint16_t port) = 0;
     virtual void search(std::uint16_t port) = 0;
     virtual void join(Endpoint endpoint) = 0;
+    virtual void invite(Endpoint) {}
     virtual void close() = 0;
     virtual void poll() = 0;
     [[nodiscard]] virtual LinkState state() const = 0;

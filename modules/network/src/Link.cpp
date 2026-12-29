@@ -157,6 +157,13 @@ class LanLink final : public ports::ILink
 public:
     void host(std::uint16_t port) override;
     void search(std::uint16_t port) override;
+    void invite(Endpoint endpoint) override
+    {
+        if (mState == LinkState::Hosting)
+        {
+            mChannel->discovery.invite(std::move(endpoint));
+        }
+    }
     void join(Endpoint endpoint) override;
     void close() override;
     void poll() override;
@@ -323,7 +330,7 @@ void LanLink::accept()
         return;
     }
     listener.close(error);
-    mChannel->discovery.close();
+    mChannel->discovery.full();
     connected();
 }
 
@@ -353,6 +360,7 @@ void LanLink::poll()
     }
     if (mState == LinkState::Connected)
     {
+        mChannel->discovery.poll();
         const auto state = mChannel->read(mInbox);
         if (state != LinkState::Connected)
         {
@@ -419,6 +427,15 @@ public:
         request(LinkState::Searching, {{}, port});
     }
 
+    void invite(Endpoint endpoint) override
+    {
+        std::lock_guard lock(mMutex);
+        if (mState == LinkState::Hosting)
+        {
+            mInvite = std::move(endpoint);
+            mWake.notify_one();
+        }
+    }
     void join(Endpoint endpoint) override
     {
         request(LinkState::Connecting, std::move(endpoint));
@@ -530,6 +547,7 @@ private:
                 return;
             }
         }
+        mInvite.reset();
         mRequest = Request{initial, std::move(endpoint)};
         mWake.notify_one();
     }
@@ -540,7 +558,7 @@ private:
         std::unique_lock lock(mMutex);
         auto ready = [this]
         {
-            return mStopping || mRequest || mReady;
+            return mStopping || mRequest || mReady || mInvite;
         };
         while (true)
         {
@@ -557,6 +575,7 @@ private:
             {
                 return;
             }
+            auto invitation = std::exchange(mInvite, std::nullopt);
             auto request = std::exchange(mRequest, std::nullopt);
             mReady = false;
             while (!mOutgoing.empty() && link.transfer(mOutgoing.front()))
@@ -571,6 +590,10 @@ private:
                 if (request)
                 {
                     request->apply(link);
+                }
+                if (invitation)
+                {
+                    link.invite(std::move(*invitation));
                 }
                 link.poll();
             }
@@ -604,6 +627,7 @@ private:
     std::condition_variable mWake;
     bool mStopping = false;
     bool mReady = false;
+    std::optional<Endpoint> mInvite;
     std::optional<Request> mRequest;
     LinkState mState = LinkState::Idle;
     Endpoint mLocal;
