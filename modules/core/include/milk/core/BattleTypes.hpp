@@ -199,13 +199,34 @@ struct Character
     int handSize = 0;
     std::uint64_t shuffleState = 0;
     std::vector<BattleCard> exhausted{};
+    /// 仅加在每张牌首个攻击步骤的第一波，重复命中不重复受益。
+    int attackBonus = 0;
     bool operator==(const Character&) const = default;
 };
+/// 怪物种类和本场实例、战位独立。移动类型由种类决定。
+enum class Species
+{
+    Mushroom,
+    Bat,
+    King,
+    Beetle,
+    Moth,
+    Lantern
+};
+
+[[nodiscard]] constexpr bool isFlying(Species species)
+{
+    return species == Species::Bat || species == Species::Moth;
+}
+
 struct Enemy
 {
     EnemyId id;
     Fighter body{};
     int attack = 1;
+    Species species = Species::Mushroom;
+    // 标记开场护盾的来源。层数在 body.shields 中结算，标记不参与恢复时的重算。
+    bool rainShield = false;
     bool operator==(const Enemy&) const = default;
 };
 
@@ -270,6 +291,24 @@ struct BattleState
     std::uint64_t targetState = 0;
     bool operator==(const BattleState&) const = default;
 };
+
+enum class EnemyMove
+{
+    Attack,
+    Charge,
+    Heavy,
+    ShieldAlly
+};
+
+struct EnemyIntent
+{
+    EnemyMove move;
+    int amount;
+    std::optional<EnemyId> ally{};
+};
+
+/// 按当前战场和已持久化的回合号计算意图，预览和实际执行使用同一个入口。
+[[nodiscard]] EnemyIntent intent(const BattleState& state, const Enemy& enemy);
 
 struct BattleSetup
 {

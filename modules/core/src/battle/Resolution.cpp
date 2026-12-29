@@ -406,7 +406,8 @@ Error resolveAttack(Resolution& context,
                     std::optional<EnemyId> target,
                     const Attack& attack,
                     StepResult& result,
-                    TargetLoss targetLoss)
+                    TargetLoss targetLoss,
+                    int firstWaveBonus)
 {
     auto& state = context.state;
     const auto actor = std::ranges::find(state.characters, source, &Character::id);
@@ -436,10 +437,15 @@ Error resolveAttack(Resolution& context,
             {
                 continue;
             }
+            const int bonus = wave == 0 ? firstWaveBonus : 0;
+            if (attack.amount > std::numeric_limits<int>::max() - bonus)
+            {
+                return Error::Overflow;
+            }
             any = true;
             const auto error = batch.strike({source, actor->body},
                                             {enemy->id, enemy->body},
-                                            attack.amount,
+                                            attack.amount + bonus,
                                             0,
                                             &result,
                                             first || attack.batch == BatchMode::PerTarget);

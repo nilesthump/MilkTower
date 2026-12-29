@@ -2,6 +2,7 @@
 
 #include "battle/Actions.hpp"
 #include "battle/Resolution.hpp"
+#include "effect/Fighter.hpp"
 #include "milk/core/BattleTypes.hpp"
 #include "milk/core/Random.hpp"
 #include "rules/Validation.hpp"
@@ -16,6 +17,27 @@
 
 namespace milk::battle
 {
+EnemyIntent intent(const BattleState& state, const Enemy& enemy)
+{
+    if (enemy.species == Species::Moth)
+    {
+        // 创建与恢复都检查双倍攻击不会溢出。独立的预览也可安全处理无效输入。
+        const auto amount = std::clamp(enemy.attack, 0, std::numeric_limits<int>::max() / 2) * 2;
+        return {state.turn % 2 == 1 ? EnemyMove::Charge : EnemyMove::Heavy, amount};
+    }
+    if (enemy.species == Species::Lantern && state.turn % 2 == 1)
+    {
+        for (const auto& ally : state.enemies)
+        {
+            if (ally.id != enemy.id && ally.body.health > 0)
+            {
+                return {EnemyMove::ShieldAlly, 1, ally.id};
+            }
+        }
+    }
+    return {EnemyMove::Attack, enemy.attack};
+}
+
 namespace
 {
 enum class Signal
@@ -148,8 +170,30 @@ Error advanceEnemy(Resolution& context, Catalog cards)
     auto& state = context.state;
     for (const auto& enemy : state.enemies)
     {
-        if (!enemy.body.health || !enemy.attack)
+        if (!enemy.body.health)
         {
+            continue;
+        }
+        const auto plan = intent(state, enemy);
+        if (plan.move == EnemyMove::Charge || !plan.amount)
+        {
+            continue;
+        }
+        if (plan.move == EnemyMove::ShieldAlly)
+        {
+            if (!context.remaining)
+            {
+                return Error::BudgetExceeded;
+            }
+            --context.remaining;
+            auto& ally = *std::ranges::find(state.enemies, *plan.ally, &Enemy::id);
+            if (const auto result = applyShield(ally.body, Shield{plan.amount});
+                result != Error::None)
+            {
+                return result;
+            }
+            context.events.emplace_back(
+                ReactionApplied{enemy.id, ally.id, ReactionEffect::Shield, plan.amount});
             continue;
         }
         const auto target = std::ranges::find_if(state.characters,
@@ -161,7 +205,7 @@ Error advanceEnemy(Resolution& context, Catalog cards)
         {
             return Error::InvalidTarget;
         }
-        const Error error = resolveEnemyAttack(context, enemy.id, target->id, enemy.attack);
+        const Error error = resolveEnemyAttack(context, enemy.id, target->id, plan.amount);
         if (error != Error::None)
         {
             return error;

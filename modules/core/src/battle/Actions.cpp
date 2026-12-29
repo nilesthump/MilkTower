@@ -63,11 +63,30 @@ struct ExecuteStep
     Character& actor;
     const PendingAction& action;
     StepResult& result;
-    TargetLoss targetLoss;
+    const CardDefinition& card;
 
     Error operator()(const Attack& attack) const
     {
-        return resolveAttack(context, actor.id, action.target, attack, result, targetLoss);
+        int bonus = 0;
+        if (actor.attackBonus && card.kind == ActionKind::Card)
+        {
+            const auto first = std::ranges::find_if(card.steps,
+                                                    [](const Step& step)
+                                                    {
+                                                        return std::holds_alternative<Attack>(step);
+                                                    });
+            if (first != card.steps.end() && &*first == &card.steps[action.results.size()])
+            {
+                bonus = actor.attackBonus;
+            }
+        }
+        return resolveAttack(context,
+                             actor.id,
+                             action.target,
+                             attack,
+                             result,
+                             card.targetLoss,
+                             bonus);
     }
     Error operator()(Draw draw) const
     {
@@ -170,8 +189,7 @@ Error executeSteps(Resolution& context,
         }
         else
         {
-            const Error error =
-                std::visit(ExecuteStep{context, actor, action, result, card.targetLoss}, step);
+            const Error error = std::visit(ExecuteStep{context, actor, action, result, card}, step);
             if (error != Error::None)
             {
                 return error;

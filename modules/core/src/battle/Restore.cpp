@@ -3,6 +3,7 @@
 #include "rules/Validation.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <set>
 #include <utility>
 
@@ -64,7 +65,10 @@ std::variant<Battle, Error> Battle::restore(std::vector<CardDefinition> cards, B
     std::set<EnemyId> enemies;
     for (const auto& enemy : state.enemies)
     {
-        if (!enemies.insert(enemy.id).second || !validBody(enemy.body) || enemy.attack < 0)
+        if (!enemies.insert(enemy.id).second || !validBody(enemy.body) || enemy.attack < 0 ||
+            enemy.species < Species::Mushroom || enemy.species > Species::Lantern ||
+            (enemy.rainShield && isFlying(enemy.species)) ||
+            (enemy.species == Species::Moth && enemy.attack > std::numeric_limits<int>::max() / 2))
         {
             return Error::InvalidSetup;
         }
@@ -74,7 +78,7 @@ std::variant<Battle, Error> Battle::restore(std::vector<CardDefinition> cards, B
     for (const auto& actor : state.characters)
     {
         if (!heroes.insert(actor.id).second || !validBody(actor.body) || actor.energy < 0 ||
-            actor.energyPerTurn < 0 || actor.handSize < 0)
+            actor.attackBonus < 0 || actor.energyPerTurn < 0 || actor.handSize < 0)
         {
             return Error::InvalidSetup;
         }

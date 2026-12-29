@@ -24,7 +24,8 @@ struct Resolution
                                   std::optional<EnemyId> target,
                                   const Attack& attack,
                                   StepResult& result,
-                                  TargetLoss targetLoss);
+                                  TargetLoss targetLoss,
+                                  int firstWaveBonus);
 
 [[nodiscard]] Error
 resolveEnemyAttack(Resolution& context, EnemyId source, CharacterId target, int amount);

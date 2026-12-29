@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <set>
 #include <type_traits>
 #include <variant>
@@ -190,7 +191,10 @@ Error validateSetup(const BattleSetup& setup)
     std::set<EnemyId> enemies;
     for (const auto& enemy : setup.enemies)
     {
-        if (!enemies.insert(enemy.id).second || !validBody(enemy.body) || enemy.attack < 0)
+        if (!enemies.insert(enemy.id).second || !validBody(enemy.body) || enemy.attack < 0 ||
+            enemy.species < Species::Mushroom || enemy.species > Species::Lantern ||
+            (enemy.rainShield && isFlying(enemy.species)) ||
+            (enemy.species == Species::Moth && enemy.attack > std::numeric_limits<int>::max() / 2))
         {
             return Error::InvalidSetup;
         }
@@ -200,8 +204,8 @@ Error validateSetup(const BattleSetup& setup)
     for (const auto& actor : setup.characters)
     {
         if (!characters.insert(actor.id).second || !validBody(actor.body) || actor.energy < 0 ||
-            actor.energyPerTurn < 0 || actor.hasEnded || actor.hasSkipped || actor.handSize < 0 ||
-            !actor.exhausted.empty() ||
+            actor.attackBonus < 0 || actor.energyPerTurn < 0 || actor.hasEnded ||
+            actor.hasSkipped || actor.handSize < 0 || !actor.exhausted.empty() ||
             (actor.handSize > 0 &&
              (actor.drawPile.empty() || !actor.hand.empty() || !actor.discard.empty())))
         {
