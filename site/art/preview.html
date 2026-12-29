@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>奶塔 · 图标预览</title>
-  <link rel="icon" href="../../assets/art/Logo.png">
+  <link rel="icon" href="../../apps/game/MilkTower.ico">
   <style>
     @font-face { font-family:Tower; src:url(../../assets/fonts/Tower.otf); font-weight:700 }
     * { box-sizing:border-box }
@@ -18,7 +18,7 @@
     header span,figcaption { font:700 13px/1.3 monospace; letter-spacing:.06em }
     header span { color:#8ff4cf }
     p { color:#ccd1e4; max-width:54em }
-    img { display:block; image-rendering:pixelated; object-fit:contain }
+    img { display:block; object-fit:contain }
     .board { margin-top:22px; border:2px solid #53587e; display:grid; grid-template-columns:1fr 1fr }
     section { min-width:0; padding:24px 18px; color:#ffd079; background:#191830 }
     .paper { background:#ffefcb; color:#241731 }
@@ -35,13 +35,13 @@
 </head>
 <body>
 <main>
-  <header><h1>奶塔 · 图标预览</h1><span>MILKTOWER / 32 × 32</span></header>
+  <header><h1>奶塔 · 图标预览</h1><span>MILKTOWER / 96 × 96</span></header>
   <div class="board">
     <section aria-label="深色背景，图标与游戏标题">
       <div class="brand"><img src="../../assets/art/Logo.png" alt="黄色奶蛙与星露塔"><strong>奶塔</strong></div>
       <div class="scale">
-        <figure><img src="../../assets/art/Logo.png" width="16" height="16" alt=""><figcaption>16 px</figcaption></figure>
-        <figure><img src="../../assets/art/Logo.png" width="32" height="32" alt=""><figcaption>32 px</figcaption></figure>
+        <figure><img src="Logo16.svg" width="16" height="16" alt=""><figcaption>16 px</figcaption></figure>
+        <figure><img src="Logo32.svg" width="32" height="32" alt=""><figcaption>32 px</figcaption></figure>
         <figure><img src="../../assets/art/Logo.png" width="48" height="48" alt=""><figcaption>48 px</figcaption></figure>
         <figure><img src="../../assets/art/Logo.png" width="96" height="96" alt=""><figcaption>96 px</figcaption></figure>
       </div>
@@ -49,17 +49,19 @@
     <section class="paper" aria-label="浅色背景，独立图标">
       <div class="brand"><img src="../../assets/art/Logo.png" alt="独立图标，黄色奶蛙与星露塔"></div>
       <div class="scale">
-        <figure><img src="../../assets/art/Logo.png" width="16" height="16" alt=""><figcaption>16 px</figcaption></figure>
-        <figure><img src="../../assets/art/Logo.png" width="32" height="32" alt=""><figcaption>32 px</figcaption></figure>
+        <figure><img src="Logo16.svg" width="16" height="16" alt=""><figcaption>16 px</figcaption></figure>
+        <figure><img src="Logo32.svg" width="32" height="32" alt=""><figcaption>32 px</figcaption></figure>
         <figure><img src="../../assets/art/Logo.png" width="48" height="48" alt=""><figcaption>48 px</figcaption></figure>
         <figure><img src="../../assets/art/Logo.png" width="96" height="96" alt=""><figcaption>96 px</figcaption></figure>
       </div>
     </section>
   </div>
   <h2>图形来源</h2>
-  <p>参考游戏内<a href="../../assets/art/heroes/frog.png">奶蛙立绘</a>的黄色身体、圆肚和绿眼，用 32 格像素重绘侧影，背后保留星露塔的城垛与亮窗。游戏主菜单和官网共用同一张透明 PNG。下方各档为该图在浏览器中的显示尺寸，桌面图标和 Android 矢量图均由同一份源稿导出。</p>
+  <p>对照游戏里的<a href="../../assets/art/heroes/frog.png">奶蛙立绘</a>，保留绿眼圈、平嘴、双手抱肚和分开的蹼足。右后方是带亮窗的星露塔。主菜单和官网共用透明 PNG，Android 使用同样的矢量路径。Windows 与浏览器共用七档图标，16 和 32 像素版分别调整了瞳孔、手掌和塔窗。</p>
   <footer>
-    <a href="Logo.svg">SVG 源稿</a>
+    <a href="Logo.svg">主图源稿</a>
+    <a href="Logo16.svg">16 px</a>
+    <a href="Logo32.svg">32 px</a>
     <a href="../../assets/art/Logo.png">游戏 PNG</a>
     <a href="../../apps/game/MilkTower.ico">Windows 图标</a>
     <a href="../../platform/android/app/src/main/res/drawable/tower.xml">Android 矢量图</a>

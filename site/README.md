@@ -17,13 +17,13 @@
 
 修改效果文案时，同时更新 [C++ 描述器](../modules/viewmodel/src/ScreenParts.cpp) 和 [网页转换器](catalog.mjs)。确认规则与文案一致后，在仓库根目录执行 `node site/catalog.mjs --update-sample > /dev/null`，逐行查看 [卡牌样本](card-sentences.txt) 的差异。`bash site/build.sh` 校验网页文本，`CardArt.AllShippedCardsMatchTheSiteByTimingAndSentence` 按牌号、时机和语句核对客户端详情。扩充客户端文字后还要复核 [字体子集](../assets/README.md)。
 
-直接打开[图标预览](art/preview.html)可对照深浅背景、标题与各尺寸。[像素图源稿](art/)使用 32 × 32 的坐标。安装 Inkscape、ImageMagick 7 和 Node.js 后运行 `bash site/art/export.sh`，从同一源稿导出客户端 PNG、Windows 多分辨率图标和 Android 矢量图标。站点构建复用客户端 PNG。怪物图像的脚底位置在 [外观配置](../assets/ui/client.json) 中按图片高度自顶向下的比例 `contactY` 标注，不包含飞行高度。
+打开[图标预览](art/preview.html)可对照深浅背景、标题与各尺寸。主图标以游戏里的[奶蛙](../assets/art/heroes/frog.png)为参考生成，再转为 [96 × 96 像素矢量稿](art/Logo.svg)。[16 像素](art/Logo16.svg)和 [32 像素](art/Logo32.svg)版本单独调整眼睛、手掌与塔窗。安装 Inkscape、ImageMagick 7 和 Node.js 后运行 `bash site/art/export.sh`，得到游戏与官网共用的透明 PNG、Windows 与浏览器共用的 ICO、Android 矢量图标以及三张怪物图。怪物图像的脚底位置在 [外观配置](../assets/ui/client.json) 中按图片高度自顶向下的比例 `contactY` 标注，不包含飞行高度。
 
 ## 更新页面
 
 网页源代码在 main。预览确认后，仅将 `build/site/` 内的静态文件发布至 gh-pages 根目录，保留 `.nojekyll`。gh-pages 只用于 Pages 部署。预览包继续由原有双端构建生成，站点更新不创建标签，不改变构建号。Windows 临时归档过期后，下载入口回到对应工作流。
 
-`trailer.mp4` 为[三层远征开发版](https://github.com/nilesthump/MilkTower/commit/c81a6ebd3242d28aa5792180191661c24da176c0)的 50 秒实机剪辑。用 Linux Axmol 客户端离屏渲染，按固定种子回放点按、转牌和拖放，使用正式规则及素材。音效按战斗事件对齐，配乐取自游戏的普通战斗和首领战曲目。视频为 1280 × 720、30 fps、H.264 与 AAC。
+`trailer.mp4` 为[三层远征开发版](https://github.com/nilesthump/MilkTower/commit/c81a6ebd3242d28aa5792180191661c24da176c0)的 50 秒实机剪辑。第 3 秒的主菜单镜头已按新图标重新录制。用 Linux Axmol 客户端离屏渲染，按固定种子回放点按、转牌和拖放，使用正式规则及素材。音效按战斗事件对齐，配乐取自游戏的普通战斗和首领战曲目。视频为 1280 × 720、30 fps、H.264 与 AAC。
 
 | 起点 | 画面 |
 | --- | --- |
